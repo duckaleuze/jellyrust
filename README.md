@@ -67,11 +67,12 @@ your password. **To update, run the same command again.** To uninstall:
 
 Nothing to install, so it is also the one for read-only systems. Get it from the
 [latest release](https://github.com/duckaleuze/jellyrust/releases/latest), make it executable and run it.
+Not for Alpine Linux.
 
 ### 3. Binary
 
 Get `Jellyrust-*.tar.gz` from the [latest release](https://github.com/duckaleuze/jellyrust/releases/latest),
-unpack it and run `jellyrust`.
+unpack it and run `jellyrust`. On Alpine Linux, take the one ending in `-musl`.
 
 ### mpv
 
@@ -83,13 +84,16 @@ download small and lets video use your system's own graphics drivers and codecs.
 | Arch, CachyOS | `sudo pacman -S mpv` |
 | Debian 12, Ubuntu 24.04 or newer | `sudo apt install libmpv2` |
 | Fedora | `sudo dnf install mpv-libs` |
-| openSUSE Tumbleweed | `sudo zypper install libmpv2` |
+| Alpine Linux | `doas apk add mpv-libs` |
 
 ### Which file?
 
 `x86_64` is for normal PCs (Intel and AMD). `aarch64` is for 64-bit ARM, such as a Raspberry Pi 4
 or 5 with a 64-bit system (**needs testing**, see below). Both need glibc 2.35 or newer and OpenGL.
 Wayland and X11 both work.
+
+**Alpine Linux** has its own builds, for both kinds of computer, because it uses musl instead of glibc.
+The install script picks the right one; it needs `curl` and `libgcc` (`doas apk add curl libgcc`).
 
 GitHub builds and signs the releases from the code here ([how](.github/workflows/release.yml)).
 To check a file you downloaded: `gh attestation verify FILE --repo duckaleuze/jellyrust`
@@ -112,7 +116,7 @@ Building needs Rust 1.92 or newer and a C compiler:
 | Arch, CachyOS | `sudo pacman -S --needed git base-devel rust` |
 | Debian 13, Ubuntu 24.04 | `sudo apt install git gcc libc6-dev rustup && rustup default stable` |
 | Fedora | `sudo dnf install git gcc cargo` |
-| openSUSE Tumbleweed | `sudo zypper install git gcc cargo` |
+| Alpine Linux 3.25 | `doas apk add git build-base cargo` |
 
 Then, in the source code:
 

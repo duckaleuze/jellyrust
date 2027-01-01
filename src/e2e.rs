@@ -172,12 +172,18 @@ fn memory() -> String {
     });
     let (vram, gtt) = gpu.max().unwrap_or_default();
     // SAFETY: No preconditions.
-    let heap = unsafe { libc::mallinfo2() };
+    #[cfg(target_env = "gnu")]
+    let (used, unused) = unsafe {
+        let heap = libc::mallinfo2();
+        (heap.uordblks + heap.hblkhd, heap.fordblks)
+    };
+    #[cfg(not(target_env = "gnu"))]
+    let (used, unused) = (0, 0);
     format!(
         "rust={:.1} malloc={:.1} unused={:.1} | huge={:.1} private={:.1} (dirty={:.1}) pss={:.1} rss={:.1} vram={:.1} gtt={:.1} threads={}",
         LIVE.load(Ordering::Relaxed) as f64 / 1048576.0,
-        (heap.uordblks + heap.hblkhd) as f64 / 1048576.0,
-        heap.fordblks as f64 / 1048576.0,
+        used as f64 / 1048576.0,
+        unused as f64 / 1048576.0,
         field(&smaps, "AnonHugePages:") as f64 / 1024.0,
         (clean + dirty) as f64 / 1024.0,
         dirty as f64 / 1024.0,

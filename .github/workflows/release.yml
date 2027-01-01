@@ -83,9 +83,46 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # Alpine Linux has another C library (musl), so it gets its own build.
+  alpine:
+    name: alpine, ${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test, build and open the window
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src alpine:3.25 sh -euc '
+            apk add --no-cache build-base cargo mpv-libs \
+              xvfb-run mesa-dri-gallium mesa-egl mesa-gl libx11 libxcursor libxi libxrandr libxkbcommon-x11 >/dev/null
+            cargo test --release --locked
+            ./alpine.sh
+            mkdir /tmp/plain
+            tar -xzf dist/Jellyrust-*-musl.tar.gz -C /tmp/plain --strip-components=1
+            /tmp/plain/jellyrust --version
+            export XDG_CONFIG_HOME=/tmp/config XDG_CACHE_HOME=/tmp/cache XDG_RUNTIME_DIR=/tmp JELLYRUST_E2E=/tmp/script
+            printf "wait 2000\nclick 640 301\ntext media.example.com\nwait 500\nquit\n" > /tmp/script
+            cargo build --release --locked --features e2e --target-dir target/e2e
+            timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/e2e/release/jellyrust | tee /tmp/log
+            grep "first frame" /tmp/log'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alpine-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
   publish:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, alpine]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -122,7 +159,7 @@ jobs:
             echo
             sed 's/^/    /' dist/*.sha256
             echo
-            echo "Use \`x86_64\` for normal PCs (Intel and AMD)."
+            echo "Use \`x86_64\` for normal PCs (Intel and AMD). The files with \`musl\` are only for Alpine Linux."
           } > notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Jellyrust ${GITHUB_REF_NAME#v}" --notes-file notes.md
