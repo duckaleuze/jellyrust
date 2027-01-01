@@ -64,7 +64,7 @@ jobs:
             grep "test result: ok" /tmp/out
             if grep "libmpv isn.t installed" /tmp/out; then exit 1; fi
             ./install.sh --remove
-            ! command -v jellyrust'
+            test ! -e /usr/local/bin/jellyrust'
 
   # Only possible when anyone can download the releases.
   download:
@@ -97,4 +97,4 @@ jobs:
             jellyrust --version
             sh < /src/install.sh | grep "already the latest"
             sh -s -- --remove < /src/install.sh
-            ! command -v jellyrust'
+            test ! -e /usr/local/bin/jellyrust'
