@@ -383,13 +383,13 @@ fn build_agent() -> Agent {
 }
 
 fn device_name() -> String {
-    let name: String = std::fs::read_to_string("/etc/hostname")
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c))
-        .take(64)
-        .collect();
-    if name.is_empty() { "Linux".into() } else { name }
+    let name = if cfg!(windows) {
+        std::env::var("COMPUTERNAME").unwrap_or_default()
+    } else {
+        std::fs::read_to_string("/etc/hostname").unwrap_or_default()
+    };
+    let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(64).collect();
+    if name.is_empty() { std::env::consts::OS.into() } else { name }
 }
 
 fn auth_header(device_id: &str, token: Option<&str>) -> String {

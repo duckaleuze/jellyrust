@@ -2,7 +2,7 @@
 
 # Jellyrust
 
-A fast, native Jellyfin client for Linux, written in Rust with
+A fast, native Jellyfin client for Linux and Windows, written in Rust with
 [egui](https://github.com/emilk/egui) and [libmpv](https://mpv.io). There is no
 embedded browser: the interface is drawn with OpenGL, and mpv renders video
 directly into the same window.
@@ -18,6 +18,7 @@ directly into the same window.
 - Optional bitrate limit, which makes the server transcode
 - Audio and subtitle selection, resume, and automatic next episode
 - Progress is synced with the server
+- 24 themes, including Catppuccin, Tokyo Night, Dracula, Gruvbox, Rosé Pine and Nord
 
 Music, live TV, books and photos aren't supported.
 
@@ -53,6 +54,26 @@ Compared with the official [Jellyfin Desktop](https://github.com/jellyfin/jellyf
 </details>
 
 ## Install
+
+[What's new](CHANGELOG.md) in each version.
+
+### Windows
+
+**This version is new and needs testing**, see [below](#windows-and-arm-users-please-help-test).
+
+1. Get the `windows` zip file from the [latest release](https://github.com/duckaleuze/jellyrust/releases/latest):
+   `x86_64` for normal PCs, `arm64` for ARM ones, like those with a Snapdragon.
+2. Right-click it and choose **Extract All**.
+3. Open `jellyrust.exe` in the extracted folder.
+
+Windows may say that it "protected your PC", because it doesn't know the program yet. Choose
+**More info**, then **Run anyway**. Everything is included, mpv too. It needs Windows 10 or newer and a
+graphics driver with OpenGL; on ARM, that may mean installing Microsoft's
+[OpenGL Compatibility Pack](https://apps.microsoft.com/detail/9nqpsl29bfff).
+
+To update, download the new version and replace the folder.
+
+The rest of this section is about Linux.
 
 ### 1. Install script (recommended)
 
@@ -96,15 +117,15 @@ Wayland and X11 both work.
 The install script picks the right one; it needs `curl` and `libgcc` (`doas apk add curl libgcc`).
 
 GitHub builds and signs the releases from the code here ([how](.github/workflows/release.yml)).
-To check a file you downloaded: `gh attestation verify FILE --repo duckaleuze/jellyrust`
+To check a file you downloaded, on any system: `gh attestation verify FILE --repo duckaleuze/jellyrust`
 
-### ARM users: please help test
+### Windows and ARM users: please help test
 
-The ARM version passes automatic tests on an ARM server, where its window opens, but nobody has
-used it or played a video with it on a real ARM device yet. If you run it, please
+Both pass automatic tests, where their windows open, but the Windows version has only played video in
+Wine so far, and nobody has used the ARM ones on a real device yet. If you run one, please
 [open an issue](https://github.com/duckaleuze/jellyrust/issues) and say whether it works, even if
-everything is fine. Useful to include: your device, your distribution and desktop, whether the window
-opens, whether video plays smoothly, and how much CPU it uses meanwhile. Hardware decoding is the
+everything is fine. Useful to include: your device and graphics card, your system, whether the window
+opens, whether video plays smoothly and with sound, and how much CPU it uses meanwhile. Hardware decoding is the
 most likely to be missing.
 
 ## Build
@@ -123,6 +144,9 @@ Then, in the source code:
     cargo run --release      try it without installing
     ./install.sh --build     build it and install that
     ./appimage.sh            make an AppImage (needs appimagetool)
+
+On Windows, install [Rust](https://rustup.rs) and [Git](https://git-scm.com), and run `./windows.sh` in
+Git Bash. It makes the zip file.
 
 Add `--features accessibility` to cargo for screen reader support.
 
@@ -145,7 +169,8 @@ buttons of a mouse, or Alt+Left and Alt+Right, go back and forward.
 
 - The password is never stored. The access token is kept in
   `~/.config/jellyrust/config.json`, readable only by your user (mode 0600) but
-  not encrypted. Signing out revokes it on the server.
+  not encrypted. On Windows it's in `%APPDATA%\jellyrust`, inside your user
+  profile. Signing out revokes it on the server.
 - TLS certificates are always verified, for both the API and video. To use a
   private certificate authority, add it to the system's trust store.
 - Addresses without a scheme use HTTPS unless they're on the local network, and
@@ -175,8 +200,8 @@ Most of what's left on the home page belongs to the OpenGL driver.
 
 ## Known limits
 
-- Linux only.
-- The screen is kept awake during playback on Wayland, but not on X11.
+- On Linux, the screen is kept awake during playback on Wayland, but not on X11.
+- On Windows, decoded video may be copied through system memory, so it can use more CPU than on Linux.
 
 ## Development
 

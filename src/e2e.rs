@@ -172,12 +172,12 @@ fn memory() -> String {
     });
     let (vram, gtt) = gpu.max().unwrap_or_default();
     // SAFETY: No preconditions.
-    #[cfg(target_env = "gnu")]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     let (used, unused) = unsafe {
         let heap = libc::mallinfo2();
         (heap.uordblks + heap.hblkhd, heap.fordblks)
     };
-    #[cfg(not(target_env = "gnu"))]
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     let (used, unused) = (0, 0);
     format!(
         "rust={:.1} malloc={:.1} unused={:.1} | huge={:.1} private={:.1} (dirty={:.1}) pss={:.1} rss={:.1} vram={:.1} gtt={:.1} threads={}",

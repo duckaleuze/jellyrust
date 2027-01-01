@@ -1,4 +1,4 @@
-# Builds and tests the AppImages and plain programs. A version tag also publishes them.
+# Builds and tests the AppImages, plain programs and Windows versions. A version tag also publishes them.
 name: Release
 
 on:
@@ -120,9 +120,73 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  windows:
+    name: windows, ${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-2025
+            mesa: mesa-llvmpipe-x64-26.3.3.7z
+            sum: 4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47
+          - arch: arm64
+            runner: windows-11-arm
+            mesa: mesa-llvmpipe-arm64-26.3.3.7z
+            sum: 90145336fa754b454938318b8f2d9f58cc121ec7f27eed25eb4da387bad26ca8
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUST: 1.101.0
+      AWS_LC_SYS_PREBUILT_NASM: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST" && rustc -vV
+      - name: Build the zip file
+        run: ./windows.sh
+      - name: Test, including with mpv
+        run: |
+          cargo test --release --locked -- --nocapture 2>&1 | tee test.log
+          if grep "libmpv isn.t installed" test.log; then exit 1; fi
+      - name: Run what was built
+        run: |
+          mkdir plain
+          unzip -q dist/*.zip -d plain
+          ls -l plain/*
+          plain/*/jellyrust.exe --version | grep "^jellyrust "
+      # The runners have no graphics card, so this needs a software version of OpenGL.
+      - name: Open the window
+        env:
+          MESA: ${{ matrix.mesa }}
+          SUM: ${{ matrix.sum }}
+        run: |
+          curl -fsSLO "https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/$MESA"
+          echo "$SUM  $MESA" | sha256sum -c
+          cargo build --release --locked --features e2e --target-dir target/e2e
+          7z x -y -otarget/e2e/release "$MESA" >/dev/null
+          cp target/mpv/libmpv-2.dll target/e2e/release/
+          printf 'wait 2000\nclick 640 301\ntext media.example.com\nwait 500\nshot window.ppm\nwait 500\nquit\n' > script
+          JELLYRUST_E2E=script timeout 120 target/e2e/release/jellyrust.exe 2>&1 | tee log
+          grep "first frame" log
+          test -s window.ppm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screenshot-${{ matrix.arch }}
+          path: window.ppm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
   publish:
     if: github.ref_type == 'tag'
-    needs: [build, alpine]
+    needs: [build, alpine, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -133,7 +197,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - run: cd dist && sha256sum -c ./*.sha256
+      - run: rm -f dist/window.ppm && cd dist && sha256sum -c ./*.sha256
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+      - name: Get this version's changes
+        run: |
+          awk -v title="## ${GITHUB_REF_NAME#v}" '/^## /{on = $0 == title; next} on' source/CHANGELOG.md > changes.md
+          grep -q . changes.md
       # GitHub only offers signing to public repositories.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: ${{ !github.event.repository.private }}
@@ -141,25 +213,32 @@ jobs:
           subject-path: |
             dist/*.AppImage
             dist/*.tar.gz
+            dist/*.zip
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           {
-            echo "Install, or update with the same command:"
+            cat changes.md
+            echo
+            echo "## Install"
+            echo
+            echo "**Windows:** download the \`windows\` zip file below, extract it and open \`jellyrust.exe\`. Use \`x86_64\` for normal PCs and \`arm64\` for ARM ones, like those with a Snapdragon. Windows may warn that it doesn't know the program: choose **More info**, then **Run anyway**."
+            echo
+            echo "**Linux:** install, or update with the same command:"
             echo
             echo "    curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh"
             echo
-            echo "Playing video needs [mpv's library](https://github.com/$GITHUB_REPOSITORY#mpv)."
+            echo "On Linux, playing video needs [mpv's library](https://github.com/$GITHUB_REPOSITORY#mpv)."
             echo
             echo "> [!IMPORTANT]"
-            echo "> **The ARM version (\`aarch64\`) needs testing from ARM users.** It passes automatic tests on an ARM server, but nobody has used it on a real ARM device yet. If you run it, please [open an issue](https://github.com/$GITHUB_REPOSITORY/issues) and say whether it works, even if everything is fine."
+            echo "> **The Windows and ARM versions need testing.** They pass automatic tests, but have hardly been used on real devices yet. If you run one, please [open an issue](https://github.com/$GITHUB_REPOSITORY/issues) and say whether it works, even if everything is fine."
             echo
             echo "**SHA-256**"
             echo
             sed 's/^/    /' dist/*.sha256
             echo
-            echo "Use \`x86_64\` for normal PCs (Intel and AMD). The files with \`musl\` are only for Alpine Linux."
+            echo "On Linux, use \`x86_64\` for normal PCs (Intel and AMD). The files with \`musl\` are only for Alpine Linux."
           } > notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Jellyrust ${GITHUB_REF_NAME#v}" --notes-file notes.md

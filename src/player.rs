@@ -476,7 +476,7 @@ impl Player {
         }
         if self.buffering {
             let rect = Rect::from_center_size(screen.center(), vec2(44.0, 44.0));
-            Spinner::new().color(theme::TEXT).paint_at(ui, rect);
+            Spinner::new().color(theme::ON_DARK).paint_at(ui, rect);
         }
 
         self.show_notice(ui, screen);
@@ -511,11 +511,11 @@ impl Player {
             };
             ui.ctx().request_repaint_after(left);
         }
-        let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::font(15.0), theme::TEXT);
+        let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::font(15.0), theme::ON_DARK);
         let center = pos2(screen.center().x, screen.top() + 84.0);
         let pill = Rect::from_center_size(center, galley.size() + vec2(28.0, 16.0));
         ui.painter().rect_filled(pill, theme::RADIUS, Color32::from_black_alpha(200));
-        ui.painter().galley(center - galley.size() / 2.0, galley, theme::TEXT);
+        ui.painter().galley(center - galley.size() / 2.0, galley, theme::ON_DARK);
     }
 
     fn keyboard(
@@ -567,7 +567,7 @@ impl Player {
         ui.painter().rect_filled(screen, 0, Color32::from_black_alpha(200));
         let area = Rect::from_center_size(screen.center(), vec2(screen.width().min(520.0), 130.0));
         ui.scope_builder(UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Center)), |ui| {
-            ui.label(RichText::new(message).size(17.0));
+            ui.label(RichText::new(message).size(17.0).color(theme::ON_DARK));
             ui.add_space(12.0);
             if ui.button("Try again").clicked() {
                 self.restart(net, mpv);
@@ -589,6 +589,8 @@ impl Player {
         config: &mut Config,
         outcome: &mut Outcome,
     ) {
+        // Always on top of the video or black, so light themes need light text here too.
+        ui.visuals_mut().override_text_color = Some(theme::ON_DARK);
         let shade = Color32::from_black_alpha(190);
         let top = screen.with_max_y(screen.top() + 110.0);
         let bottom = screen.with_min_y(screen.bottom() - 150.0);
@@ -611,10 +613,10 @@ impl Player {
             let at = pos2(ui.cursor().left() + 4.0, bar.center().y);
             let width = bar.right() - at.x;
             if subtitle.is_empty() {
-                text_line(ui.painter(), at - vec2(0.0, 12.0), title, 18.0, theme::TEXT, width);
+                text_line(ui.painter(), at - vec2(0.0, 12.0), title, 18.0, theme::ON_DARK, width);
             } else {
-                text_line(ui.painter(), at - vec2(0.0, 20.0), title, 17.0, theme::TEXT, width);
-                text_line(ui.painter(), at + vec2(0.0, 2.0), &subtitle, 14.0, theme::MUTED, width);
+                text_line(ui.painter(), at - vec2(0.0, 20.0), title, 17.0, theme::ON_DARK, width);
+                text_line(ui.painter(), at + vec2(0.0, 2.0), &subtitle, 14.0, theme::ON_DARK_MUTED, width);
             }
         });
 
@@ -676,6 +678,7 @@ impl Player {
             self.set_volume(f64::from(fraction) * 100.0, mpv, config);
         }
         slider(ui, rect, self.volume as f32 / 100.0, None, response.hovered() || response.dragged());
+        response.on_hover_cursor(CursorIcon::PointingHand);
     }
 
     fn seek_bar(&mut self, ui: &mut Ui, rect: Rect, mpv: &Mpv) {
@@ -684,6 +687,7 @@ impl Player {
         if self.duration <= 0.0 {
             return;
         }
+        let response = response.on_hover_cursor(CursorIcon::PointingHand);
         let fraction_at = |x: f32| ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
         if response.is_pointer_button_down_on()
             && let Some(pos) = response.interact_pointer_pos()
@@ -699,12 +703,12 @@ impl Player {
 
         if let Some(pos) = response.hover_pos().or(response.interact_pointer_pos()) {
             let text = ui::clock(f64::from(fraction_at(pos.x)) * self.duration);
-            let galley = ui.painter().layout_no_wrap(text, theme::font(13.0), theme::TEXT);
+            let galley = ui.painter().layout_no_wrap(text, theme::font(13.0), theme::ON_DARK);
             let half = galley.size().x / 2.0 + 8.0;
             let center = pos2(pos.x.clamp(rect.left() + half, rect.right() - half), rect.top() - 12.0);
             let bubble = Rect::from_center_size(center, galley.size() + vec2(16.0, 8.0));
             ui.painter().rect_filled(bubble, 6, Color32::from_black_alpha(210));
-            ui.painter().galley(center - galley.size() / 2.0, galley, theme::TEXT);
+            ui.painter().galley(center - galley.size() / 2.0, galley, theme::ON_DARK);
         }
     }
 
@@ -754,7 +758,7 @@ fn menu(ui: &mut Ui, icon: Icon, label: &str, content: impl FnOnce(&mut Ui)) {
     let button = icon_button(ui, icon, 21.0, label);
     Popup::menu(&button).align(egui::RectAlign::TOP_END).gap(8.0).show(|ui| {
         ui.set_min_width(180.0);
-        ui.label(RichText::new(label).small().color(theme::MUTED));
+        ui.label(RichText::new(label).small().color(theme::get().muted));
         egui::ScrollArea::vertical().max_height(360.0).show(ui, content);
     });
 }
@@ -769,8 +773,8 @@ fn slider(ui: &Ui, rect: Rect, fraction: f32, buffered: Option<f32>, hot: bool) 
         painter.rect_filled(part(buffered), 3, Color32::from_white_alpha(70));
     }
     let filled = part(fraction);
-    painter.rect_filled(filled, 3, theme::ACCENT);
-    painter.circle_filled(filled.right_center(), if hot { 8.0 } else { 6.0 }, theme::ACCENT);
+    painter.rect_filled(filled, 3, theme::get().accent_on_dark);
+    painter.circle_filled(filled.right_center(), if hot { 8.0 } else { 6.0 }, theme::get().accent_on_dark);
 }
 
 #[cfg(test)]

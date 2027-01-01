@@ -1,17 +1,20 @@
 #![forbid(unsafe_op_in_unsafe_fn)]
+// No console window.
+#![cfg_attr(all(windows, not(feature = "e2e")), windows_subsystem = "windows")]
 
 mod api;
 mod app;
 mod config;
 #[cfg(feature = "e2e")]
 mod e2e;
-#[cfg(target_os = "linux")]
+#[cfg_attr(windows, path = "idle_windows.rs")]
 mod idle;
 mod images;
 mod memory;
 mod mpv;
 mod net;
 mod player;
+mod presets;
 mod theme;
 mod ui;
 

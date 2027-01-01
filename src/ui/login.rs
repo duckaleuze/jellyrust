@@ -4,7 +4,7 @@ use crate::theme;
 use eframe::egui::{self, Button, CentralPanel, Frame, Key, Margin, RichText, TextEdit, vec2};
 
 pub fn login(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
-    CentralPanel::default().frame(Frame::new().fill(theme::BG)).show(ui, |ui| {
+    CentralPanel::default().frame(Frame::new().fill(theme::get().bg)).show(ui, |ui| {
         let width = 340.0_f32.min(ui.available_width() - 32.0);
         let side = (ui.available_width() - width) / 2.0;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -22,7 +22,7 @@ pub fn login(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>)
 
 fn fields(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
     ui.label(RichText::new("Jellyrust").size(32.0).strong());
-    ui.label(RichText::new("Sign in to your Jellyfin server").color(theme::MUTED));
+    ui.label(RichText::new("Sign in to your Jellyfin server").color(theme::get().muted));
     ui.add_space(18.0);
 
     let was_empty = form.server.is_empty();
@@ -31,7 +31,7 @@ fn fields(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
     let (server, user, password) = ui
         .add_enabled_ui(enabled, |ui| {
             let mut field = |label: &str, hint: &'static str, value: &mut String, secret: bool| {
-                let label = ui.label(RichText::new(label).color(theme::MUTED));
+                let label = ui.label(RichText::new(label).color(theme::get().muted));
                 let edit = TextEdit::singleline(value)
                     .password(secret)
                     .hint_text(hint)
@@ -55,18 +55,18 @@ fn fields(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
                 "This address isn't encrypted. Your password could be read on the way there. Use https:// if you can.",
             )
             .small()
-            .color(theme::WARNING),
+            .color(theme::get().warning),
         );
     }
     if let Some(error) = &form.error {
-        ui.label(RichText::new(error).color(theme::ERROR));
+        ui.label(RichText::new(error).color(theme::get().error));
     }
     ui.add_space(8.0);
 
     let complete = !form.server.trim().is_empty() && !form.user.trim().is_empty();
     let label = if form.busy { "Signing in…" } else { "Sign in" };
-    let text = RichText::new(label).color(theme::ON_ACCENT).strong();
-    let button = Button::new(text).fill(theme::ACCENT).min_size(vec2(ui.available_width(), 42.0));
+    let text = RichText::new(label).color(theme::get().on_accent).strong();
+    let button = Button::new(text).fill(theme::get().accent).min_size(vec2(ui.available_width(), 42.0));
     let clicked = ui.vertical_centered(|ui| ui.add_enabled(enabled && complete, button)).inner.clicked();
     if (clicked || submit) && enabled && complete {
         actions.push(Action::SignIn);

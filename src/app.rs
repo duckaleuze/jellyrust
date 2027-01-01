@@ -57,6 +57,7 @@ pub enum Action {
     SignOut,
     SetBitrate(u64),
     ToggleAutoplay,
+    SetTheme(&'static str),
 }
 
 /// A library or collection, loaded one page at a time as it's scrolled.
@@ -157,7 +158,6 @@ pub struct App {
     trim_at: Option<Instant>,
     get_proc_address: Option<GetProcAddress>,
     display: NativeDisplay,
-    #[cfg(target_os = "linux")]
     idle: Option<crate::idle::IdleInhibitor>,
     #[cfg(feature = "e2e")]
     driver: Option<crate::e2e::Driver>,
@@ -165,7 +165,6 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::apply(&cc.egui_ctx);
         let display = match cc.display_handle().map(|handle| handle.as_raw()) {
             Ok(RawDisplayHandle::Wayland(d)) => NativeDisplay::Wayland(d.display.as_ptr()),
             Ok(RawDisplayHandle::Xlib(d)) => {
@@ -174,6 +173,7 @@ impl App {
             _ => NativeDisplay::Unknown,
         };
         let config = Config::load();
+        theme::apply(&cc.egui_ctx, &config.theme);
         let mut app = Self {
             net: Net::new(&cc.egui_ctx),
             images: Images::new(&cc.egui_ctx),
@@ -191,7 +191,6 @@ impl App {
             trim_at: None,
             get_proc_address: cc.get_proc_address.clone(),
             display,
-            #[cfg(target_os = "linux")]
             idle: crate::idle::IdleInhibitor::new(cc),
             #[cfg(feature = "e2e")]
             driver: crate::e2e::Driver::from_env(),
@@ -610,6 +609,11 @@ impl App {
                 self.config.autoplay_next = !self.config.autoplay_next;
                 self.save_config();
             }
+            Action::SetTheme(id) => {
+                theme::apply(ctx, id);
+                self.config.theme = id.to_owned();
+                self.save_config();
+            }
         }
     }
 
@@ -643,12 +647,13 @@ impl App {
                 server: account.map_or("", |s| &s.server),
                 bitrate: self.config.max_bitrate,
                 autoplay: self.config.autoplay_next,
+                theme: &self.config.theme,
             },
             &mut self.search,
             actions,
         );
         let mut page = ui::Page { store: &self.store, images: &mut self.images, actions };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| match &route {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::get().bg)).show(ui, |ui| match &route {
             Route::Home => page.home(ui),
             Route::Search => page.search(ui, &self.search),
             Route::Library(id) => page.library(ui, id),
@@ -711,7 +716,6 @@ impl eframe::App for App {
             _ => Outcome::Continue,
         };
         self.finish(outcome, ctx);
-        #[cfg(target_os = "linux")]
         if let Some(idle) = &mut self.idle {
             idle.set(self.player.as_ref().is_some_and(Player::is_playing));
         }
@@ -750,8 +754,9 @@ impl eframe::App for App {
         if let Some(driver) = &mut self.driver {
             if std::mem::take(&mut driver.dump_state) {
                 println!(
-                    "stats={:?} route={:?} player={:?}",
+                    "stats={:?} cursor={:?} route={:?} player={:?}",
                     driver.stats(),
+                    ctx.output(|o| o.cursor_icon),
                     self.routes.last(),
                     self.player.as_ref().map(Player::describe)
                 );
@@ -775,7 +780,7 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        theme::BG.to_normalized_gamma_f32()
+        theme::get().bg.to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
@@ -785,10 +790,7 @@ impl eframe::App for App {
         }
         // mpv's renderer needs the GL context, and the inhibitor the window.
         self.mpv = None;
-        #[cfg(target_os = "linux")]
-        {
-            self.idle = None;
-        }
+        self.idle = None;
         self.net.flush(Duration::from_secs(3));
     }
 }

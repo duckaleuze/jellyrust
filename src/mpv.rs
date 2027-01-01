@@ -121,18 +121,35 @@ mod ffi {
         if FUNCTIONS.get().is_some() {
             return Ok(());
         }
+        let (name, missing) = library();
         // SAFETY: Loading libmpv runs no code with preconditions, and it's found
-        // through the system's library path like any linked library. The version
-        // in the name guarantees the API. It's never unloaded, because some of
-        // its dependencies don't support that.
+        // through the system's library path like any linked library, or next to
+        // the program. The version in the name guarantees the API. It's never
+        // unloaded, because some of its dependencies don't support that.
         let functions = unsafe {
-            let library = ManuallyDrop::new(
-                Library::new("libmpv.so.2").map_err(|_| "mpv's library (libmpv.so.2) isn't installed")?,
-            );
+            let library = ManuallyDrop::new(Library::new(name).map_err(|_| missing)?);
             Functions::find(&library).map_err(|e| format!("mpv is too old: {e}"))?
         };
         let _ = FUNCTIONS.set(functions);
         Ok(())
+    }
+
+    /// Where libmpv is, and what to say if it isn't.
+    #[cfg(not(windows))]
+    fn library() -> (&'static str, &'static str) {
+        ("libmpv.so.2", "mpv's library (libmpv.so.2) isn't installed")
+    }
+
+    /// Windows has no system copy, so it comes with Jellyrust. The full path keeps
+    /// Windows from looking for it in other folders.
+    #[cfg(windows)]
+    fn library() -> (std::path::PathBuf, &'static str) {
+        let folder: std::path::PathBuf = if cfg!(test) {
+            concat!(env!("CARGO_MANIFEST_DIR"), "/target/mpv").into()
+        } else {
+            std::env::current_exe().unwrap_or_default().parent().map(Into::into).unwrap_or_default()
+        };
+        (folder.join("libmpv-2.dll"), "libmpv-2.dll is missing. Keep it in the same folder as jellyrust.exe")
     }
 
     functions! {

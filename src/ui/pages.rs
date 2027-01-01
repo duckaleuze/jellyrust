@@ -10,8 +10,8 @@ use crate::app::{Action, PAGE_SIZE, Route, Store};
 use crate::images::Images;
 use crate::theme::{self, MARGIN};
 use eframe::egui::{
-    self, Align2, Button, Color32, Id, Margin, Rect, RichText, Role, ScrollArea, Sense, Spinner, Ui, WidgetInfo,
-    epaint::RectShape, pos2, vec2,
+    self, Align2, Button, Color32, CursorIcon, Id, Margin, Rect, RichText, Role, ScrollArea, Sense, Spinner, Ui,
+    WidgetInfo, epaint::RectShape, pos2, vec2,
 };
 
 const GAP: f32 = 18.0;
@@ -32,10 +32,10 @@ impl Page<'_> {
         let center = ui.max_rect().center();
         let Some(error) = error else {
             let rect = Rect::from_center_size(center, vec2(32.0, 32.0));
-            Spinner::new().color(theme::MUTED).paint_at(ui, rect);
+            Spinner::new().color(theme::get().muted).paint_at(ui, rect);
             return;
         };
-        ui.painter().text(center - vec2(0.0, 30.0), Align2::CENTER_CENTER, error, theme::font(16.0), theme::TEXT);
+        ui.painter().text(center - vec2(0.0, 30.0), Align2::CENTER_CENTER, error, theme::font(16.0), theme::get().text);
         let button = Rect::from_center_size(center + vec2(0.0, 14.0), vec2(120.0, 38.0));
         if ui.put(button, Button::new("Try again")).clicked() {
             self.actions.push(Action::Refresh);
@@ -119,16 +119,17 @@ impl Page<'_> {
             ui.add_space(MARGIN);
             ui.label(RichText::new(&library.item.name).heading());
             if let Some(total) = library.total {
-                ui.label(RichText::new(total.to_string()).color(theme::MUTED));
+                ui.label(RichText::new(total.to_string()).color(theme::get().muted));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(MARGIN);
                 let mut sort = library.sort;
-                egui::ComboBox::from_id_salt("sort").selected_text(sort.label()).show_ui(ui, |ui| {
+                let combo = egui::ComboBox::from_id_salt("sort").selected_text(sort.label()).show_ui(ui, |ui| {
                     for option in Sort::ALL {
                         ui.selectable_value(&mut sort, option, option.label());
                     }
                 });
+                combo.response.on_hover_cursor(CursorIcon::PointingHand);
                 if sort != library.sort {
                     self.actions.push(Action::SetSort { id: id.to_owned(), sort });
                 }
@@ -207,7 +208,7 @@ impl Page<'_> {
                     card(ui, self.images, self.actions, item, rect, CardShape::Poster, Id::unique(("grid", index)));
                 } else {
                     let image = Rect::from_min_size(min, vec2(width, width * 1.5));
-                    ui.painter().rect_filled(image, theme::RADIUS, theme::SURFACE);
+                    ui.painter().rect_filled(image, theme::RADIUS, theme::get().surface);
                     missing(self.actions, index);
                 }
             }
@@ -242,7 +243,7 @@ impl Page<'_> {
                     ui.add_space(MARGIN);
                     for option in seasons {
                         let selected = season == Some(&option.id);
-                        let color = if selected { theme::TEXT } else { theme::MUTED };
+                        let color = if selected { theme::get().text } else { theme::get().muted };
                         let text = RichText::new(&option.name).color(color);
                         if ui.add(Button::new(text).frame_when_inactive(selected)).clicked() && !selected {
                             let season = Some(option.id.clone());
@@ -264,7 +265,7 @@ impl Page<'_> {
                 None => {
                     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 120.0), Sense::hover());
                     Spinner::new()
-                        .color(theme::MUTED)
+                        .color(theme::get().muted)
                         .paint_at(ui, Rect::from_center_size(rect.center(), vec2(28.0, 28.0)));
                 }
             }
@@ -284,14 +285,18 @@ impl Page<'_> {
             let rect = Rect::from_min_size(pos2(top.x + full_width - width, top.y), size);
             if let Some((texture, _, opacity)) = self.images.get(ui, &backdrop, width.min(1280.0)) {
                 let painter = ui.painter();
-                let tint = Color32::from_gray(165).gamma_multiply(opacity);
+                // Dimmed towards the page, to keep text on top of it readable.
+                let tint = Color32::from_gray(if theme::get().dark { 165 } else { 255 }).gamma_multiply(opacity);
                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 painter.add(RectShape::filled(rect, 0, tint).with_texture(texture, uv));
+                if !theme::get().dark {
+                    painter.rect_filled(rect, 0, theme::get().bg.gamma_multiply(0.5));
+                }
                 let clear = Color32::TRANSPARENT;
                 let left = rect.with_max_x(rect.left() + width * 0.8);
-                horizontal_gradient(painter, left.expand2(vec2(1.0, 0.0)), theme::BG, clear);
+                horizontal_gradient(painter, left.expand2(vec2(1.0, 0.0)), theme::get().bg, clear);
                 let bottom = rect.with_min_y(rect.top() + size.y * 0.35);
-                vertical_gradient(painter, bottom.expand2(vec2(1.0, 1.0)), clear, theme::BG);
+                vertical_gradient(painter, bottom.expand2(vec2(1.0, 1.0)), clear, theme::get().bg);
             }
         }
 
@@ -323,19 +328,19 @@ impl Page<'_> {
                 item.official_rating.clone(),
             ];
             for fact in facts.into_iter().flatten() {
-                ui.label(RichText::new(fact).color(theme::MUTED));
+                ui.label(RichText::new(fact).color(theme::get().muted));
             }
             if let Some(rating) = item.community_rating {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     let (rect, _) = ui.allocate_exact_size(vec2(15.0, 15.0), Sense::hover());
-                    icons::paint(ui.painter(), Icon::Star, rect.center(), 15.0, theme::WARNING);
-                    ui.label(RichText::new(format!("{rating:.1}")).color(theme::MUTED));
+                    icons::paint(ui.painter(), Icon::Star, rect.center(), 15.0, theme::get().warning);
+                    ui.label(RichText::new(format!("{rating:.1}")).color(theme::get().muted));
                 });
             }
         });
         if !item.genres.is_empty() {
-            ui.label(RichText::new(item.genres.join(", ")).color(theme::MUTED));
+            ui.label(RichText::new(item.genres.join(", ")).color(theme::get().muted));
         }
         ui.add_space(10.0);
 
@@ -379,15 +384,17 @@ impl Page<'_> {
         }
         let row = row.shrink2(vec2(MARGIN - 10.0, 0.0));
         let response = ui.interact(row, Id::unique(("episode", &episode.id)), Sense::click());
+        let response = response.on_hover_cursor(CursorIcon::PointingHand);
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Play {}", episode.name)));
         // Sits on top of the row, so it has to be added after it.
         let check = Rect::from_center_size(pos2(row.right() - 30.0, row.center().y), vec2(40.0, 40.0));
         let check_response = ui.interact(check, response.id.with("played"), Sense::click());
+        let check_response = check_response.on_hover_cursor(CursorIcon::PointingHand);
 
         let painter = ui.painter().clone();
         let hovered = response.hovered() || check_response.hovered() || response.has_focus();
         if hovered {
-            painter.rect_filled(row, theme::RADIUS, theme::SURFACE);
+            painter.rect_filled(row, theme::RADIUS, theme::get().surface);
         }
         if response.has_focus() {
             icons::focus_ring(&painter, row, f32::from(theme::RADIUS));
@@ -400,7 +407,7 @@ impl Page<'_> {
         }
         if hovered {
             painter.circle_filled(still.center(), 20.0, Color32::from_black_alpha(190));
-            icons::paint(&painter, Icon::Play, still.center() + vec2(1.0, 0.0), 18.0, theme::TEXT);
+            icons::paint(&painter, Icon::Play, still.center() + vec2(1.0, 0.0), 18.0, theme::ON_DARK);
         } else {
             watched_badge(&painter, still, episode);
         }
@@ -411,15 +418,19 @@ impl Page<'_> {
             Some(number) => format!("{number}. {}", episode.name),
             None => episode.name.clone(),
         };
-        text_line(&painter, text, &title, 16.0, theme::TEXT, width);
+        text_line(&painter, text, &title, 16.0, theme::get().text, width);
         if let Some(ticks) = episode.run_time_ticks {
-            text_line(&painter, text + vec2(0.0, 22.0), &duration(ticks), 13.0, theme::MUTED, width);
+            text_line(&painter, text + vec2(0.0, 22.0), &duration(ticks), 13.0, theme::get().muted, width);
         }
         if let Some(overview) = &episode.overview {
-            let mut job =
-                egui::text::LayoutJob::simple(overview.clone(), theme::font(13.5), theme::MUTED, width.min(760.0));
+            let mut job = egui::text::LayoutJob::simple(
+                overview.clone(),
+                theme::font(13.5),
+                theme::get().muted,
+                width.min(760.0),
+            );
             job.wrap.max_rows = 3;
-            painter.galley(text + vec2(0.0, 43.0), painter.layout_job(job), theme::MUTED);
+            painter.galley(text + vec2(0.0, 43.0), painter.layout_job(job), theme::get().muted);
         }
 
         let played = episode.user_data.played;
@@ -427,9 +438,9 @@ impl Page<'_> {
         check_response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
         if hovered || played || check_response.has_focus() {
             if check_response.hovered() || check_response.has_focus() {
-                painter.circle_filled(check.center(), 18.0, theme::SURFACE_HOVER);
+                painter.circle_filled(check.center(), 18.0, theme::get().surface_hover);
             }
-            let color = if played { theme::ACCENT } else { theme::MUTED };
+            let color = if played { theme::get().accent } else { theme::get().muted };
             icons::paint(&painter, Icon::Check, check.center(), 18.0, color);
         }
         if check_response.on_hover_text(label).clicked() {
@@ -441,32 +452,33 @@ impl Page<'_> {
 }
 
 fn message(ui: &Ui, text: &str) {
-    ui.painter().text(ui.max_rect().center(), Align2::CENTER_CENTER, text, theme::font(16.0), theme::MUTED);
+    ui.painter().text(ui.max_rect().center(), Align2::CENTER_CENTER, text, theme::font(16.0), theme::get().muted);
 }
 
 fn play_button(ui: &mut Ui, label: &str) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::font(16.0), theme::ON_ACCENT);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::font(16.0), theme::get().on_accent);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 64.0, 42.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
-    let fill = if response.hovered() { theme::ACCENT.lerp_to_gamma(Color32::WHITE, 0.15) } else { theme::ACCENT };
+    let fill =
+        if response.hovered() { theme::get().accent.lerp_to_gamma(Color32::WHITE, 0.15) } else { theme::get().accent };
     let painter = ui.painter();
     painter.rect_filled(rect, theme::RADIUS, fill);
     if response.has_focus() {
         icons::focus_ring(painter, rect.expand(2.0), f32::from(theme::RADIUS));
     }
-    icons::paint(painter, Icon::Play, rect.left_center() + vec2(25.0, 0.0), 17.0, theme::ON_ACCENT);
-    painter.galley(pos2(rect.left() + 42.0, rect.center().y - galley.size().y / 2.0), galley, theme::ON_ACCENT);
-    response
+    icons::paint(painter, Icon::Play, rect.left_center() + vec2(25.0, 0.0), 17.0, theme::get().on_accent);
+    painter.galley(pos2(rect.left() + 42.0, rect.center().y - galley.size().y / 2.0), galley, theme::get().on_accent);
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 fn toggle(ui: &mut Ui, icon: Icon, on: bool, label: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, label));
-    let fill = if response.hovered() { theme::SURFACE_HOVER } else { theme::SURFACE };
+    let fill = if response.hovered() { theme::get().surface_hover } else { theme::get().surface };
     ui.painter().rect_filled(rect, theme::RADIUS, fill);
     if response.has_focus() {
         icons::focus_ring(ui.painter(), rect, f32::from(theme::RADIUS));
     }
-    icons::paint(ui.painter(), icon, rect.center(), 19.0, if on { theme::ACCENT } else { theme::TEXT });
-    response.on_hover_text(label)
+    icons::paint(ui.painter(), icon, rect.center(), 19.0, if on { theme::get().accent } else { theme::get().text });
+    response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label)
 }

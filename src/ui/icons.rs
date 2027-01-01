@@ -129,5 +129,5 @@ pub fn paint(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Colo
 
 /// The focus ring for widgets that are drawn by hand.
 pub fn focus_ring(painter: &Painter, rect: Rect, radius: f32) {
-    painter.rect_stroke(rect, radius, Stroke::new(2.0, crate::theme::ACCENT), StrokeKind::Outside);
+    painter.rect_stroke(rect, radius, Stroke::new(2.0, crate::theme::get().accent), StrokeKind::Outside);
 }

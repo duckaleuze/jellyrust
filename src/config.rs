@@ -1,11 +1,14 @@
 //! Settings and session storage.
 //!
 //! Only the access token is stored, never the password. The file is created
-//! with mode 0600 inside a 0700 directory and is replaced atomically.
+//! with mode 0600 inside a 0700 directory and is replaced atomically. On Windows
+//! it's inside the user's profile, which other users can't open either.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::hash::{BuildHasher, RandomState};
+use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -29,6 +32,8 @@ pub struct Config {
     /// Streaming limit in bits per second. 0 plays the original file.
     pub max_bitrate: u64,
     pub autoplay_next: bool,
+    /// The ID of one of the themes in `presets.rs`.
+    pub theme: String,
 }
 
 impl Default for Config {
@@ -40,6 +45,7 @@ impl Default for Config {
             volume: 100.0,
             max_bitrate: 0,
             autoplay_next: true,
+            theme: "dark".into(),
         }
     }
 }
@@ -62,17 +68,14 @@ impl Config {
 }
 
 fn random_id() -> String {
-    let mut bytes = [0u8; 16];
-    if fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)).is_err() {
-        // Only identifies the device to the server; it isn't a secret.
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        bytes = now.to_le_bytes();
-    }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    // Seeded by the system. Only identifies the device to the server; it isn't a
+    // secret.
+    let half = || RandomState::new().hash_one(0_u8);
+    format!("{:016x}{:016x}", half(), half())
 }
 
-/// `$env_var/jellyrust`, or `~/fallback/jellyrust`. Relative XDG paths are
-/// ignored, as the specification requires.
+/// `$env_var/jellyrust`, or `~/fallback/jellyrust`. Relative paths are ignored,
+/// as the XDG specification requires.
 fn base_dir(env_var: &str, fallback: &str) -> PathBuf {
     std::env::var_os(env_var)
         .map(PathBuf::from)
@@ -83,15 +86,22 @@ fn base_dir(env_var: &str, fallback: &str) -> PathBuf {
 }
 
 fn config_path() -> PathBuf {
-    base_dir("XDG_CONFIG_HOME", ".config").join("config.json")
+    let (env_var, fallback) =
+        if cfg!(windows) { ("APPDATA", "AppData/Roaming") } else { ("XDG_CONFIG_HOME", ".config") };
+    base_dir(env_var, fallback).join("config.json")
 }
 
 pub fn image_cache_dir() -> PathBuf {
-    base_dir("XDG_CACHE_HOME", ".cache").join("images")
+    let (env_var, fallback) =
+        if cfg!(windows) { ("LOCALAPPDATA", "AppData/Local") } else { ("XDG_CACHE_HOME", ".cache") };
+    base_dir(env_var, fallback).join("images")
 }
 
 pub fn create_private_dir(dir: &Path) -> io::Result<()> {
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.recursive(true).create(dir)
 }
 
 /// Writes through a fresh 0600 temporary file and a rename, so the contents are
@@ -107,9 +117,15 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let _ = fs::remove_file(&tmp);
     let result = (|| {
         // `create_new` refuses to follow a symlink planted at the path.
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.write(true).create_new(true).open(&tmp)?;
+        #[cfg(unix)]
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
         file.write_all(bytes)?;
+        // Windows can't rename a file that's still open.
+        drop(file);
         fs::rename(&tmp, path)
     })();
     if result.is_err() {
@@ -123,14 +139,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn private_files_are_0600_and_replaced() {
+    fn files_are_private_and_replaced() {
         let dir = std::env::temp_dir().join(format!("jellyrust-test-{}", random_id()));
         let path = dir.join("config.json");
         write_private(&path, b"one").unwrap();
         write_private(&path, b"two").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"two");
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        #[cfg(unix)]
+        {
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        }
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "temporary file left behind");
         fs::remove_dir_all(&dir).unwrap();
     }

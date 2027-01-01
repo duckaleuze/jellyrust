@@ -6,7 +6,7 @@ use crate::app::Action;
 use crate::images::Images;
 use crate::theme;
 use eframe::egui::{
-    self, Align2, Color32, Id, Mesh, Painter, Pos2, Rect, Response, Role, Sense, Shape, Ui, WidgetInfo,
+    self, Align2, Color32, CursorIcon, Id, Mesh, Painter, Pos2, Rect, Response, Role, Sense, Shape, Ui, WidgetInfo,
     epaint::RectShape, pos2, text::LayoutJob, vec2,
 };
 
@@ -47,14 +47,14 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, label: &str) -> Response 
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
     let hot = response.hovered() || response.has_focus();
     if hot {
-        ui.painter().rect_filled(rect, theme::RADIUS, Color32::from_white_alpha(24));
+        ui.painter().rect_filled(rect, theme::RADIUS, ui.visuals().text_color().gamma_multiply(0.1));
     }
     if response.has_focus() {
         icons::focus_ring(ui.painter(), rect.shrink(1.0), f32::from(theme::RADIUS));
     }
-    let color = if ui.is_enabled() { theme::TEXT } else { theme::MUTED.gamma_multiply(0.5) };
+    let color = ui.visuals().text_color().gamma_multiply(if ui.is_enabled() { 1.0 } else { 0.4 });
     icons::paint(ui.painter(), icon, rect.center(), size, color);
-    response.on_hover_text(label)
+    response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label)
 }
 
 /// Draws an image cropped to fill `rect`, over a placeholder that shows until
@@ -63,7 +63,7 @@ pub fn image(ui: &Ui, images: &mut Images, image: Option<&ImageRef>, rect: Rect,
     let painter = ui.painter();
     let loaded = image.and_then(|image| images.get(ui, image, rect.width()));
     if loaded.is_none_or(|(_, _, opacity)| opacity < 1.0) {
-        painter.rect_filled(rect, radius, theme::SURFACE);
+        painter.rect_filled(rect, radius, theme::get().surface);
     }
     match loaded {
         Some((texture, size, opacity)) => {
@@ -72,9 +72,9 @@ pub fn image(ui: &Ui, images: &mut Images, image: Option<&ImageRef>, rect: Rect,
         }
         None if image.is_none() => {
             let font = theme::font(14.0);
-            let galley = painter.layout(fallback.to_owned(), font, theme::MUTED, rect.width() - 16.0);
+            let galley = painter.layout(fallback.to_owned(), font, theme::get().muted, rect.width() - 16.0);
             let pos = rect.center() - galley.size() / 2.0;
-            painter.with_clip_rect(rect).galley(pos, galley, theme::MUTED);
+            painter.with_clip_rect(rect).galley(pos, galley, theme::get().muted);
         }
         None => {}
     }
@@ -95,7 +95,7 @@ pub fn progress_bar(painter: &Painter, image: Rect, progress: f32) {
     painter.rect_filled(bar, 2.0, Color32::from_black_alpha(170));
     let mut filled = bar;
     filled.set_width(bar.width() * progress.clamp(0.0, 1.0));
-    painter.rect_filled(filled, 2.0, theme::ACCENT);
+    painter.rect_filled(filled, 2.0, theme::get().accent_on_dark);
 }
 
 /// A tick if watched, or the number of episodes left.
@@ -103,13 +103,13 @@ pub fn watched_badge(painter: &Painter, image: Rect, item: &Item) {
     let corner = image.right_top() + vec2(-18.0, 18.0);
     if item.user_data.played {
         painter.circle_filled(corner, 11.0, Color32::from_black_alpha(190));
-        icons::paint(painter, Icon::Check, corner, 13.0, theme::ACCENT);
+        icons::paint(painter, Icon::Check, corner, 13.0, theme::get().accent_on_dark);
     } else if let Some(count) = item.user_data.unplayed_item_count.filter(|n| *n > 0) {
-        let galley = painter.layout_no_wrap(count.to_string(), theme::font(12.0), theme::TEXT);
+        let galley = painter.layout_no_wrap(count.to_string(), theme::font(12.0), theme::ON_DARK);
         let size = vec2(galley.size().x + 12.0, 21.0).max(vec2(21.0, 21.0));
         let pill = Align2::RIGHT_TOP.anchor_size(image.right_top() + vec2(-7.0, 7.0), size);
         painter.rect_filled(pill, 10.5, Color32::from_black_alpha(190));
-        painter.galley(pill.center() - galley.size() / 2.0, galley, theme::TEXT);
+        painter.galley(pill.center() - galley.size() / 2.0, galley, theme::ON_DARK);
     }
 }
 
@@ -153,7 +153,7 @@ pub fn card(
     shape: CardShape,
     id: Id,
 ) {
-    let response = ui.interact(rect, id, Sense::click());
+    let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     let title = item.series_name.as_deref().unwrap_or(&item.name);
     let subtitle = subtitle(item);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{title} {subtitle}")));
@@ -178,16 +178,16 @@ pub fn card(
         if item.is_playable() {
             let center = image_rect.center();
             let over = response.hover_pos().is_some_and(|p| p.distance(center) < 26.0);
-            let fill = if over { theme::ACCENT } else { Color32::from_black_alpha(190) };
+            let fill = if over { theme::get().accent } else { Color32::from_black_alpha(190) };
             painter.circle_filled(center, 24.0, fill);
-            let color = if over { theme::ON_ACCENT } else { theme::TEXT };
+            let color = if over { theme::get().on_accent } else { theme::ON_DARK };
             icons::paint(painter, Icon::Play, center + vec2(1.0, 0.0), 22.0, color);
             play = over;
         }
     }
     let text = image_rect.left_bottom() + vec2(1.0, 7.0);
-    text_line(painter, text, title, 14.0, theme::TEXT, rect.width() - 2.0);
-    text_line(painter, text + vec2(0.0, 18.0), &subtitle, 12.5, theme::MUTED, rect.width() - 2.0);
+    text_line(painter, text, title, 14.0, theme::get().text, rect.width() - 2.0);
+    text_line(painter, text + vec2(0.0, 18.0), &subtitle, 12.5, theme::get().muted, rect.width() - 2.0);
 
     if response.clicked() {
         actions.push(if play {

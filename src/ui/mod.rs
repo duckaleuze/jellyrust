@@ -11,8 +11,14 @@ pub use widgets::{icon_button, text_line, vertical_gradient};
 
 use crate::api::Item;
 use crate::app::{Action, Route};
+use crate::presets::PRESETS;
 use crate::theme;
-use eframe::egui::{self, Align, Button, Frame, Key, Layout, Margin, Modifiers, Panel, RichText, TextEdit, vec2};
+use eframe::egui::{
+    self, Align, Atom, Button, CursorIcon, Frame, Key, Layout, Margin, Modifiers, Panel, PopupCloseBehavior, RichText,
+    TextEdit,
+    containers::menu::{MenuConfig, SubMenuButton},
+    vec2,
+};
 use icons::Icon;
 
 /// Streaming limits offered to the user, in bits per second.
@@ -34,17 +40,18 @@ pub struct TopBar<'a> {
     pub server: &'a str,
     pub bitrate: u64,
     pub autoplay: bool,
+    pub theme: &'a str,
 }
 
 pub fn top_bar(ui: &mut egui::Ui, bar: &TopBar<'_>, search: &mut String, actions: &mut Vec<Action>) {
-    let frame = Frame::new().fill(theme::BG).inner_margin(Margin::symmetric(theme::MARGIN as i8 - 8, 10));
+    let frame = Frame::new().fill(theme::get().bg).inner_margin(Margin::symmetric(theme::MARGIN as i8 - 8, 10));
     Panel::top("top").frame(frame).show_separator_line(false).show(ui, |ui| {
         ui.horizontal(|ui| {
             if bar.can_go_back && icon_button(ui, Icon::Back, 18.0, "Back").clicked() {
                 actions.push(Action::Back);
             }
             let tab = |ui: &mut egui::Ui, label: &str, selected: bool| {
-                let color = if selected { theme::TEXT } else { theme::MUTED };
+                let color = if selected { theme::get().text } else { theme::get().muted };
                 let text = RichText::new(label).color(color);
                 ui.add(Button::new(text).frame_when_inactive(selected)).clicked()
             };
@@ -94,7 +101,7 @@ fn account_menu(ui: &mut egui::Ui, bar: &TopBar<'_>, actions: &mut Vec<Action>) 
     egui::Popup::menu(&button).align(egui::RectAlign::BOTTOM_END).gap(4.0).show(|ui| {
         ui.set_min_width(240.0);
         ui.label(bar.user);
-        ui.label(RichText::new(bar.server).small().color(theme::MUTED));
+        ui.label(RichText::new(bar.server).small().color(theme::get().muted));
         ui.separator();
         ui.menu_button("Streaming quality", |ui| {
             for (bitrate, label) in BITRATES {
@@ -104,8 +111,28 @@ fn account_menu(ui: &mut egui::Ui, bar: &TopBar<'_>, actions: &mut Vec<Action>) 
                 }
             }
         });
+        // Stays open, so several themes can be tried in a row.
+        let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        SubMenuButton::new("Theme").config(config).ui(ui, |ui| {
+            ui.set_width(220.0);
+            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                for preset in PRESETS {
+                    let selected = theme::find(bar.theme).id == preset.id;
+                    let swatch = egui::IdSalt::new("swatch");
+                    let button = Button::selectable(selected, (Atom::custom(swatch, vec2(18.0, 18.0)), preset.name));
+                    let button = button.min_size(vec2(ui.available_width(), 0.0)).atom_ui(ui);
+                    if let Some(rect) = button.rect(swatch) {
+                        theme::swatch(ui.painter(), rect, preset);
+                    }
+                    if button.response.clicked() {
+                        actions.push(Action::SetTheme(preset.id));
+                    }
+                }
+            });
+        });
         let mut autoplay = bar.autoplay;
-        if ui.checkbox(&mut autoplay, "Play next episode automatically").changed() {
+        let checkbox = ui.checkbox(&mut autoplay, "Play next episode automatically");
+        if checkbox.on_hover_cursor(CursorIcon::PointingHand).changed() {
             actions.push(Action::ToggleAutoplay);
         }
         if ui.button("Refresh").clicked() {
