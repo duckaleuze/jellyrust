@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   build:
+    name: build, ${{ matrix.arch }}
     strategy:
       matrix:
         include:
@@ -107,6 +108,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          { echo "**SHA-256**"; echo; sed 's/^/    /' dist/*.sha256; } > notes.md
+          {
+            echo "Install, or update with the same command:"
+            echo
+            echo "    curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh"
+            echo
+            echo "Playing video needs [mpv's library](https://github.com/$GITHUB_REPOSITORY#mpv)."
+            echo
+            echo "> [!IMPORTANT]"
+            echo "> **The ARM version (\`aarch64\`) needs testing from ARM users.** It passes automatic tests on an ARM server, but nobody has used it on a real ARM device yet. If you run it, please [open an issue](https://github.com/$GITHUB_REPOSITORY/issues) and say whether it works, even if everything is fine."
+            echo
+            echo "**SHA-256**"
+            echo
+            sed 's/^/    /' dist/*.sha256
+            echo
+            echo "Use \`x86_64\` for normal PCs (Intel and AMD)."
+          } > notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Jellyrust ${GITHUB_REF_NAME#v}" --notes-file notes.md

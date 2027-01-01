@@ -88,10 +88,19 @@ download small and lets video use your system's own graphics drivers and codecs.
 ### Which file?
 
 `x86_64` is for normal PCs (Intel and AMD). `aarch64` is for 64-bit ARM, such as a Raspberry Pi 4
-or 5 with a 64-bit system; it passes automatic tests, but nobody has tried it on a real device yet.
-Both need glibc 2.35 or newer and OpenGL. Wayland and X11 both work.
+or 5 with a 64-bit system (**needs testing**, see below). Both need glibc 2.35 or newer and OpenGL.
+Wayland and X11 both work.
 
 GitHub builds the releases from the code here ([how](.github/workflows/release.yml)).
+
+### ARM users: please help test
+
+The ARM version passes automatic tests on an ARM server, where its window opens, but nobody has
+used it or played a video with it on a real ARM device yet. If you run it, please
+[open an issue](https://github.com/duckaleuze/jellyrust/issues) and say whether it works, even if
+everything is fine. Useful to include: your device, your distribution and desktop, whether the window
+opens, whether video plays smoothly, and how much CPU it uses meanwhile. Hardware decoding is the
+most likely to be missing.
 
 ## Build
 
