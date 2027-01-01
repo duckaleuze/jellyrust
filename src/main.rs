@@ -18,6 +18,11 @@ mod ui;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    // install.sh uses this to find out what's installed.
+    if std::env::args().nth(1).is_some_and(|arg| arg == "--version") {
+        println!("jellyrust {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     memory::configure();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

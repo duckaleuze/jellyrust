@@ -75,7 +75,7 @@ pub fn apply(ctx: &egui::Context) {
     });
 }
 
-/// The window icon, made from `assets/icon.svg`.
+/// The window icon, made from `assets/jellyrust.svg`.
 pub fn icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default()
 }

@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="112" alt="Jellyrust icon">
+<img src="assets/jellyrust.svg" width="112" alt="Jellyrust icon">
 
 # Jellyrust
 
@@ -52,23 +52,65 @@ Compared with the official [Jellyfin Desktop](https://github.com/jellyfin/jellyf
 
 </details>
 
+## Install
+
+### 1. Install script (recommended)
+
+    curl -fsSL https://raw.githubusercontent.com/duckaleuze/jellyrust/main/install.sh | sh
+
+It downloads the latest release, checks it and installs it to `/usr/local`, so it asks for
+your password. **To update, run the same command again.** To uninstall:
+
+    curl -fsSL https://raw.githubusercontent.com/duckaleuze/jellyrust/main/install.sh | sh -s -- --remove
+
+### 2. AppImage
+
+Nothing to install, so it is also the one for read-only systems. Get it from the
+[latest release](https://github.com/duckaleuze/jellyrust/releases/latest), make it executable and run it.
+
+### 3. Binary
+
+Get `Jellyrust-*.tar.gz` from the [latest release](https://github.com/duckaleuze/jellyrust/releases/latest),
+unpack it and run `jellyrust`.
+
+### mpv
+
+Playing video needs mpv's library, whichever way you install. It isn't included, which keeps the
+download small and lets video use your system's own graphics drivers and codecs. Many systems have it already:
+
+| | |
+| --- | --- |
+| Arch, CachyOS | `sudo pacman -S mpv` |
+| Debian 12, Ubuntu 24.04 or newer | `sudo apt install libmpv2` |
+| Fedora | `sudo dnf install mpv-libs` |
+| openSUSE Tumbleweed | `sudo zypper install libmpv2` |
+
+### Which file?
+
+`x86_64` is for normal PCs (Intel and AMD). `aarch64` is for 64-bit ARM, such as a Raspberry Pi 4
+or 5 with a 64-bit system; it passes automatic tests, but nobody has tried it on a real device yet.
+Both need glibc 2.35 or newer and OpenGL. Wayland and X11 both work.
+
+GitHub builds the releases from the code here ([how](.github/workflows/release.yml)).
+
 ## Build
 
-You need Rust 1.92 or later and a C compiler. To play video you also need
-libmpv 2, which is loaded when the first video starts:
+Building needs Rust 1.92 or newer and a C compiler:
 
-| Distribution  | Packages                         |
-| ------------- | -------------------------------- |
-| Arch          | `mpv base-devel`                 |
-| Fedora        | `mpv-libs gcc`                   |
-| Debian/Ubuntu | `libmpv2 build-essential`        |
+| | |
+| --- | --- |
+| Arch, CachyOS | `sudo pacman -S --needed git base-devel rust` |
+| Debian 13, Ubuntu 24.04 | `sudo apt install git gcc libc6-dev rustup && rustup default stable` |
+| Fedora | `sudo dnf install git gcc cargo` |
+| openSUSE Tumbleweed | `sudo zypper install git gcc cargo` |
 
-```sh
-cargo build --release
-./target/release/jellyrust
-```
+Then, in the source code:
 
-Add `--features accessibility` for screen reader support.
+    cargo run --release      try it without installing
+    ./install.sh --build     build it and install that
+    ./appimage.sh            make an AppImage (needs appimagetool)
+
+Add `--features accessibility` to cargo for screen reader support.
 
 ## Player shortcuts
 

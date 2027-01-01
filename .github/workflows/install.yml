@@ -1,0 +1,100 @@
+# Runs install.sh on several distributions: building, with the packages the README
+# names, and downloading the latest release.
+name: Install
+
+on:
+  push:
+    branches: [main]
+    paths: [install.sh, Cargo.toml, Cargo.lock, src/mpv.rs, .github/workflows/install.yml]
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+            packages: apt-get update && apt-get install -y git gcc libc6-dev rustup && rustup default stable
+            mpv: apt-get install -y sudo libmpv2
+          - image: debian:13
+            packages: apt-get update && apt-get install -y git gcc libc6-dev rustup && rustup default stable
+            mpv: apt-get install -y sudo libmpv2
+          - image: fedora:latest
+            packages: dnf install -y git gcc cargo
+            mpv: dnf install -y sudo mpv-libs
+          - image: archlinux:latest
+            packages: pacman -Syu --noconfirm --needed git base-devel rust
+            mpv: pacman -S --noconfirm --needed sudo mpv
+          - image: opensuse/tumbleweed:latest
+            packages: zypper -n install git gcc cargo
+            mpv: zypper -n install sudo libmpv2
+    name: build, ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install, test with this mpv and remove
+        env:
+          IMAGE: ${{ matrix.image }}
+          PACKAGES: ${{ matrix.packages }}
+          MPV: ${{ matrix.mpv }}
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -e PACKAGES -e MPV "$IMAGE" sh -euc '
+            sh -euc "$PACKAGES"
+            cp -r /src /build && cd /build && rm -rf target
+            cargo --version
+            ./install.sh --build | tee /tmp/out
+            grep "needs mpv" /tmp/out
+            sh -euc "$MPV"
+            ./install.sh --build | tee /tmp/out
+            if grep "needs mpv" /tmp/out; then exit 1; fi
+            jellyrust --version
+            ls -l /usr/local/share/applications/jellyrust.desktop /usr/local/share/icons/hicolor/scalable/apps/jellyrust.svg
+            cargo test --locked -- --nocapture 2>&1 | tee /tmp/out
+            grep "test result: ok" /tmp/out
+            if grep "libmpv isn.t installed" /tmp/out; then exit 1; fi
+            ./install.sh --remove
+            ! command -v jellyrust'
+
+  # Only possible when anyone can download the releases.
+  download:
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04]
+        image: ["ubuntu:22.04", "debian:13", "fedora:latest", "archlinux:latest", "opensuse/tumbleweed:latest"]
+        include:
+          - runner: ubuntu-24.04-arm
+            image: ubuntu:22.04
+    name: download, ${{ matrix.image }} on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install, update and remove
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD:/src:ro" "$IMAGE" sh -euc '
+            if command -v apt-get; then apt-get update && apt-get install -y curl sudo
+            elif command -v dnf; then dnf install -y curl sudo tar gzip
+            elif command -v pacman; then pacman -Syu --noconfirm --needed curl sudo
+            else zypper -n install curl sudo tar gzip; fi >/dev/null
+            sh < /src/install.sh
+            jellyrust --version
+            sh < /src/install.sh | grep "already the latest"
+            sh -s -- --remove < /src/install.sh
+            ! command -v jellyrust'

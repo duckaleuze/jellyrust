@@ -126,8 +126,9 @@ mod ffi {
         // in the name guarantees the API. It's never unloaded, because some of
         // its dependencies don't support that.
         let functions = unsafe {
-            let library =
-                ManuallyDrop::new(Library::new("libmpv.so.2").map_err(|_| "mpv isn't installed (libmpv.so.2)")?);
+            let library = ManuallyDrop::new(
+                Library::new("libmpv.so.2").map_err(|_| "mpv's library (libmpv.so.2) isn't installed")?,
+            );
             Functions::find(&library).map_err(|e| format!("mpv is too old: {e}"))?
         };
         let _ = FUNCTIONS.set(functions);
@@ -335,6 +336,13 @@ impl Mpv {
         display: NativeDisplay,
         wake: impl Fn(Wake) + Send + Sync + 'static,
     ) -> Result<Self, String> {
+        let mut mpv = Self::start(get_proc_address, wake)?;
+        mpv.attach(display)?;
+        Ok(mpv)
+    }
+
+    /// Starts mpv without anything to draw on yet.
+    fn start(get_proc_address: GetProcAddress, wake: impl Fn(Wake) + Send + Sync + 'static) -> Result<Self, String> {
         ffi::load()?;
         // SAFETY: No preconditions. Rust programs keep LC_NUMERIC at "C", which
         // mpv requires, because nothing here calls setlocale for it.
@@ -343,7 +351,7 @@ impl Mpv {
             return Err("Couldn't start mpv".into());
         }
         // From here on `Drop` cleans up if a step fails.
-        let mut mpv = Self {
+        let mpv = Self {
             handle,
             render: Arc::new(Renderer(AtomicPtr::new(ptr::null_mut()))),
             wake: Box::into_raw(Box::new(Box::new(wake))),
@@ -380,10 +388,13 @@ impl Mpv {
             // SAFETY: `handle` and `name` are valid; mpv copies the name.
             check(unsafe { ffi::mpv_observe_property(handle, id as u64, name.as_ptr(), *format) })?;
         }
+        Ok(mpv)
+    }
 
+    fn attach(&mut self, display: NativeDisplay) -> Result<(), String> {
         let mut init = ffi::OpenGlInitParams {
             get_proc_address: on_get_proc_address,
-            get_proc_address_ctx: mpv.get_proc_address.cast(),
+            get_proc_address_ctx: self.get_proc_address.cast(),
         };
         let mut params = vec![
             ffi::RenderParam { kind: ffi::PARAM_API_TYPE, data: c"opengl".as_ptr().cast_mut().cast() },
@@ -399,16 +410,16 @@ impl Mpv {
         let mut render = ptr::null_mut();
         // SAFETY: The parameter list is terminated, and everything it points to
         // lives through the call (the loader and display live longer still).
-        check(unsafe { ffi::mpv_render_context_create(&raw mut render, handle, params.as_mut_ptr()) })?;
-        mpv.render = Arc::new(Renderer(AtomicPtr::new(render)));
+        check(unsafe { ffi::mpv_render_context_create(&raw mut render, self.handle, params.as_mut_ptr()) })?;
+        self.render = Arc::new(Renderer(AtomicPtr::new(render)));
 
         // SAFETY: Both handles are valid, and `wake` is only freed after they are
         // destroyed. The callback just requests a repaint, which is allowed.
         unsafe {
-            ffi::mpv_set_wakeup_callback(handle, Some(on_events), mpv.wake.cast());
-            ffi::mpv_render_context_set_update_callback(render, Some(on_frame), mpv.wake.cast());
+            ffi::mpv_set_wakeup_callback(self.handle, Some(on_events), self.wake.cast());
+            ffi::mpv_render_context_set_update_callback(render, Some(on_frame), self.wake.cast());
         }
-        Ok(mpv)
+        Ok(())
     }
 
     pub fn renderer(&self) -> Arc<Renderer> {
@@ -600,5 +611,20 @@ impl Drop for Mpv {
             drop(Box::from_raw(self.wake));
             drop(Box::from_raw(self.get_proc_address));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Different versions of mpv know different options.
+    #[test]
+    fn installed_mpv_accepts_all_options() {
+        if ffi::load().is_err() {
+            eprintln!("skipped, because libmpv isn't installed");
+            return;
+        }
+        Mpv::start(Arc::new(|_: &CStr| ptr::null()), |_| {}).map(drop).unwrap();
     }
 }

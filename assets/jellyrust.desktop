@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Jellyrust
+GenericName=Jellyfin Client
+GenericName[es]=Cliente de Jellyfin
+Comment=Watch movies and shows from your Jellyfin server
+Comment[es]=Ver películas y series de tu servidor Jellyfin
+Exec=jellyrust
+Icon=jellyrust
+Categories=AudioVideo;Video;Player;
+Keywords=jellyfin;movies;series;shows;tv;video;player;media;streaming;
+StartupWMClass=jellyrust
+StartupNotify=true
