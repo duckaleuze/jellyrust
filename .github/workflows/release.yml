@@ -123,6 +123,7 @@ jobs:
   windows:
     name: windows, ${{ matrix.arch }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: x86_64
@@ -155,7 +156,7 @@ jobs:
       - name: Run what was built
         run: |
           mkdir plain
-          unzip -q dist/*.zip -d plain
+          /c/Windows/System32/tar.exe -xf dist/*.zip -C plain
           ls -l plain/*
           plain/*/jellyrust.exe --version | grep "^jellyrust "
       # The runners have no graphics card, so this needs a software version of OpenGL.

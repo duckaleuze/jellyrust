@@ -21,12 +21,15 @@ version=$(sed -n 's/^version = "\(.*\)".*/\1/p' Cargo.toml | head -n 1)
 name="Jellyrust-$version-windows-$arch"
 dir="target/$name"
 
+# Windows' own tar, which can read and write zip files.
+tar="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
+
 mkdir -p target/mpv dist
 zip="libmpv-v$mpv-$mpv_arch-w64-mingw32-lgpl.zip"
 [ -e "target/mpv/$zip" ] ||
     curl -fsSL -o "target/mpv/$zip" "https://github.com/mpv-player/mpv/releases/download/v$mpv/$zip"
 echo "$sum  target/mpv/$zip" | sha256sum -c
-unzip -qo "target/mpv/$zip" libmpv-2.dll LICENSE.LGPL -d target/mpv
+"$tar" -xf "target/mpv/$zip" -C target/mpv libmpv-2.dll LICENSE.LGPL
 
 cargo build --release --locked
 
@@ -62,8 +65,7 @@ cargo tree --locked -e normal --prefix none --format '{p}' | tr -d '\r' | sort -
     done
 done
 
-# Windows' own tar, which can write zip files.
 rm -f "dist/$name.zip"
-"$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -a -cf "dist/$name.zip" -C target "$name"
+"$tar" -a -cf "dist/$name.zip" -C target "$name"
 cd dist
 sha256sum "$name.zip" | sed 's/ \*/  /' | tee "$name.zip.sha256"
