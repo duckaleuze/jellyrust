@@ -20,6 +20,7 @@ rm -rf "$dir"
 install -Dm755 "$target/release/jellyrust" "$dir/usr/bin/jellyrust"
 install -Dm644 assets/jellyrust.desktop "$dir/usr/share/applications/jellyrust.desktop"
 install -Dm644 assets/jellyrust.svg "$dir/usr/share/icons/hicolor/scalable/apps/jellyrust.svg"
+install -Dm644 LICENSE "$dir/usr/share/doc/jellyrust/LICENSE"
 cp assets/jellyrust.desktop assets/jellyrust.svg "$dir/"
 ln -s jellyrust.svg "$dir/.DirIcon"
 ln -s usr/bin/jellyrust "$dir/AppRun"
@@ -40,7 +41,7 @@ done
 # a Linux download keep taking the AppImage.
 rm -rf "${target:?}/$name"
 mkdir -p "$target/$name" dist
-cp "$dir/usr/bin/jellyrust" assets/jellyrust.desktop assets/jellyrust.svg "$target/$name/"
+cp "$dir/usr/bin/jellyrust" LICENSE assets/jellyrust.desktop assets/jellyrust.svg "$target/$name/"
 cp -r "$dir/usr/share/doc/jellyrust/libraries" "$target/$name/licenses"
 tar -czf "dist/$name.tar.gz" --owner=0 --group=0 -C "$target" "$name"
 

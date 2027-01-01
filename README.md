@@ -91,7 +91,8 @@ download small and lets video use your system's own graphics drivers and codecs.
 or 5 with a 64-bit system (**needs testing**, see below). Both need glibc 2.35 or newer and OpenGL.
 Wayland and X11 both work.
 
-GitHub builds the releases from the code here ([how](.github/workflows/release.yml)).
+GitHub builds and signs the releases from the code here ([how](.github/workflows/release.yml)).
+To check a file you downloaded: `gh attestation verify FILE --repo duckaleuze/jellyrust`
 
 ### ARM users: please help test
 
@@ -190,3 +191,7 @@ The Jellyfin logo in the benchmark charts belongs to the
 [Jellyfin project](https://github.com/jellyfin/jellyfin-ux) and is licensed under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Jellyrust isn't
 affiliated with Jellyfin.
+
+## License
+
+[GPL-3.0-or-later](LICENSE). This program comes with no warranty.
