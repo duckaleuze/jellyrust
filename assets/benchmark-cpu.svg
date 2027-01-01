@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 900 400" width="900" height="400" role="img" font-family="'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+<title>Processor</title>
+<defs><linearGradient id="official" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#AA5CC3"/><stop offset="1" stop-color="#00A4DC"/></linearGradient><linearGradient id="jellyrust" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF9A4D"/><stop offset="1" stop-color="#D94A1E"/></linearGradient>
+<symbol id="i-jf" viewBox="0 0 250 250"><defs xmlns:xlink="http://www.w3.org/1999/xlink">
+    <linearGradient x1="0%" y1="50%" y2="50%">
+      <stop offset="0%" stop-color="#1F1F1F" />
+      <stop offset="100%" stop-color="#282828" />
+    </linearGradient>
+    <radialGradient cx="89.267%" cy="49.76%" r="92.5%" fx="89.267%" fy="49.76%" gradientTransform="matrix(1 0 0 .60416 0 .197)">
+      <stop offset="0%" stop-color="#F9BE03" />
+      <stop offset="100%" stop-color="#CC7C19" />
+    </radialGradient>
+    <linearGradient id="jf-linear-gradient" gradientUnits="userSpaceOnUse" x1="110.25" y1="213.3" x2="496.14001" y2="436.09">
+      <stop offset="0" style="stop-color:#AA5CC3" />
+      <stop offset="1" style="stop-color:#00A4DC" />
+    </linearGradient>
+    <linearGradient y2="436.09" x2="496.14001" y1="213.3" x1="110.25" gradientUnits="userSpaceOnUse" id="jf-linearGradient848" xlink:href="#jf-linear-gradient" />
+    <linearGradient xlink:href="#jf-linear-gradient" id="jf-linearGradient856" gradientUnits="userSpaceOnUse" x1="110.25" y1="213.3" x2="496.14001" y2="436.09" />
+  </defs>
+  <g transform="matrix(0.50424179,0,0,0.50424179,-3.7885914,-3.4942038)">
+    <path style="fill:url(#jf-linearGradient856)" d="m 256,201.6 c -20.4,0 -86.2,119.3 -76.2,139.4 10,20.1 142.5,19.9 152.4,0 9.9,-19.9 -55.7,-139.4 -76.2,-139.4 z" />
+    <path style="fill:url(#jf-linearGradient848)" d="m 256,23.3 c -61.6,0 -259.8,359.4 -229.6,420.1 30.2,60.7 429.3,60 459.2,0 C 515.5,383.4 317.6,23.3 256,23.3 Z m 150.5,367.5 c -19.6,39.3 -281.1,39.8 -300.9,0 C 85.8,351 215.7,115.5 256,115.5 c 40.3,0 170.1,235.9 150.5,275.3 z" />
+  </g>
+</symbol><symbol id="i-jr" viewBox="8 8 240 240"><defs>
+<linearGradient id="jr-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22282C" /><stop offset="1" stop-color="#0E1113" /></linearGradient>
+<linearGradient id="jr-o" gradientUnits="userSpaceOnUse" x1="70" y1="40" x2="190" y2="215"><stop offset="0" stop-color="#FF9A4D" /><stop offset="1" stop-color="#D94A1E" /></linearGradient>
+</defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#jr-bg)" />
+<g transform="translate(128 125) scale(1) translate(-128 -128)">
+<path d="M54.0 136.0 A74 74 0 0 1 54.4 128.4 L36.9 123.2 A92 92 0 0 1 40.4 108.0 L58.4 110.9 A74 74 0 0 1 65.0 97.2 L51.4 85.0 A92 92 0 0 1 61.2 72.7 L76.1 83.2 A74 74 0 0 1 88.1 73.7 L81.2 56.8 A92 92 0 0 1 95.3 50.0 L104.2 65.9 A74 74 0 0 1 119.1 62.5 L120.2 44.3 A92 92 0 0 1 135.8 44.3 L136.9 62.5 A74 74 0 0 1 151.8 65.9 L160.7 50.0 A92 92 0 0 1 174.8 56.8 L167.9 73.7 A74 74 0 0 1 179.9 83.2 L194.8 72.7 A92 92 0 0 1 204.6 85.0 L191.0 97.2 A74 74 0 0 1 197.6 110.9 L215.6 108.0 A92 92 0 0 1 219.1 123.2 L201.6 128.4 A74 74 0 0 1 202.0 136.0 L202 140 a18.5 13 0 0 1 -37 0 a18.5 13 0 0 1 -37 0 a18.5 13 0 0 1 -37 0 a18.5 13 0 0 1 -37 0 Z" fill="url(#jr-o)" stroke="url(#jr-o)" stroke-width="4" stroke-linejoin="round" /><path d="M78 168 c-11 11 11 21 0 32" fill="none" stroke="url(#jr-o)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" opacity="0.7" /><path d="M111 168 c-11 16 11 32 0 48" fill="none" stroke="url(#jr-o)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" opacity="1" /><path d="M145 168 c-11 16 11 32 0 48" fill="none" stroke="url(#jr-o)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" opacity="1" /><path d="M178 168 c-11 11 11 21 0 32" fill="none" stroke="url(#jr-o)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" opacity="0.7" /><polygon points="144.0,106.0 114.0,123.3 114.0,88.7" fill="#14181A" stroke="#14181A" stroke-width="12" stroke-linejoin="round" />
+
+</g>
+</symbol></defs>
+<rect x=".5" y=".5" width="899" height="399" rx="16" fill="#14171A" stroke="#2E3139"/>
+<text x="28" y="40" font-size="20" font-weight="700" fill="#ECECEE">Processor</text><text x="28" y="62" font-size="13" fill="#A0A3AD">Lower is better. Percentages are of one core. Opening the app has its own scale.</text>
+<use href="#i-jr" x="780" y="25" width="20" height="20"/><text x="806" y="40" font-size="14" fill="#ECECEE">Jellyrust</text>
+<use href="#i-jf" x="622" y="25" width="20" height="20"/><text x="648" y="40" font-size="14" fill="#ECECEE">Jellyfin Desktop</text>
+<path d="M28 282H872" stroke="#3A3E47"/>
+<path d="M98.3 282V110.0q0 -6.0 6.0 -6.0h46.0q6.0 0 6.0 6.0V282Z" fill="url(#official)"/>
+<text x="127.3" y="96.0" font-size="14" font-weight="600" fill="#ECECEE" text-anchor="middle">8.6%</text>
+<use href="#i-jf" x="110.3" y="292" width="34" height="34"/>
+<path d="M170.3 282V237.4q0 -6.0 6.0 -6.0h46.0q6.0 0 6.0 6.0V282Z" fill="url(#jellyrust)"/>
+<text x="199.3" y="223.4" font-size="14" font-weight="600" fill="#ECECEE" text-anchor="middle">2.4%</text>
+<use href="#i-jr" x="182.3" y="292" width="34" height="34"/>
+<text x="163.3" y="352" font-size="14" fill="#ECECEE" text-anchor="middle">Playing</text><text x="163.3" y="373" font-size="13" font-weight="600" fill="#F08A52" text-anchor="middle">3.5× less</text>
+<path d="M385.0 282V280.2q0 -1.8 1.8 -1.8h54.5q1.8 0 1.8 1.8V282Z" fill="url(#official)"/>
+<text x="414.0" y="270.5" font-size="14" font-weight="600" fill="#ECECEE" text-anchor="middle">0.2%</text>
+<use href="#i-jf" x="397.0" y="292" width="34" height="34"/>
+<text x="486.0" y="274.0" font-size="14" font-weight="600" fill="#ECECEE" text-anchor="middle">0.0%</text>
+<use href="#i-jr" x="469.0" y="292" width="34" height="34"/>
+<text x="450.0" y="352" font-size="14" fill="#ECECEE" text-anchor="middle">Idle on the home page</text><text x="450.0" y="373" font-size="13" font-weight="600" fill="#F08A52" text-anchor="middle">both negligible</text>
+<path d="M671.7 282V110.0q0 -6.0 6.0 -6.0h46.0q6.0 0 6.0 6.0V282Z" fill="url(#official)"/>
+<text x="700.7" y="96.0" font-size="14" font-weight="600" fill="#ECECEE" text-anchor="middle">1.67 s</text>
+<use href="#i-jf" x="683.7" y="292" width="34" height="34"/>
+<path d="M743.7 282V278.6q0 -3.4 3.4 -3.4h51.3q3.4 0 3.4 3.4V282Z" fill="url(#jellyrust)"/>
+<text x="772.7" y="267.3" font-size="14" font-weight="600" fill="#ECECEE" text-anchor="middle">0.06 s</text>
+<use href="#i-jr" x="755.7" y="292" width="34" height="34"/>
+<text x="736.7" y="352" font-size="14" fill="#ECECEE" text-anchor="middle">CPU time to open</text><text x="736.7" y="373" font-size="13" font-weight="600" fill="#F08A52" text-anchor="middle">26× less</text>
+</svg>

@@ -75,19 +75,15 @@ pub fn apply(ctx: &egui::Context) {
     });
 }
 
-/// A play triangle on a rounded tile, drawn in code to avoid shipping a file.
+/// The window icon, made from `assets/icon.svg`.
 pub fn icon() -> egui::IconData {
-    const SIZE: usize = 64;
-    let mut rgba = vec![0; SIZE * SIZE * 4];
-    for (i, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = ((i % SIZE) as f32 + 0.5, (i / SIZE) as f32 + 0.5);
-        // Distance outside a 64px square with 14px corners.
-        let (dx, dy) = ((x - 32.0).abs() - 18.0, (y - 32.0).abs() - 18.0);
-        let corner = dx.max(0.0).hypot(dy.max(0.0)) - 14.0;
-        let alpha = (0.5 - corner).clamp(0.0, 1.0);
-        let in_triangle = x > 24.0 && (y - 32.0).abs() < (46.0 - x) * 0.62;
-        let color = if in_triangle { ON_ACCENT } else { ACCENT };
-        *pixel = [color.r(), color.g(), color.b(), (alpha * 255.0) as u8];
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn icon_loads() {
+        assert_eq!(super::icon().width, 128);
     }
-    egui::IconData { rgba, width: SIZE as u32, height: SIZE as u32 }
 }

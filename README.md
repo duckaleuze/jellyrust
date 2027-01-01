@@ -1,3 +1,5 @@
+<img src="assets/icon.svg" width="112" alt="Jellyrust icon">
+
 # Jellyrust
 
 A fast, native Jellyfin client for Linux, written in Rust with
@@ -18,6 +20,37 @@ directly into the same window.
 - Progress is synced with the server
 
 Music, live TV, books and photos aren't supported.
+
+## Benchmarks
+
+Compared with the official [Jellyfin Desktop](https://github.com/jellyfin/jellyfin-desktop)
+2.1.0-pre2, installed natively.
+
+![Speed: the window appears in 0.06 s instead of 0.37, the home page is loaded in 0.33 s instead of 1.52, video starts in 0.45 s instead of 0.49 and exits in 0.04 s instead of 0.11, and the app closes in 0.01 s instead of 0.06](assets/benchmark-speed.svg)
+
+![Memory: 32 MB of RAM instead of 412 on the home page, 104 MB instead of 580 while playing, 67 MB instead of 562 after a video, and 142 MB of video memory instead of 231 while playing](assets/benchmark-memory.svg)
+
+![Processor: 2.4% of a core instead of 8.6% while playing, 0.0% instead of 0.2% when idle, and 0.06 s of CPU time instead of 1.67 to open](assets/benchmark-cpu.svg)
+
+<details>
+<summary>How this was measured</summary>
+
+- Averages of three runs on January 1, 2027, with an Intel i7-12700KF, a Radeon
+  RX 9060 XT, CachyOS and a server on the local network.
+- Both apps ran in the same 1280x800 virtual KWin session and resumed the same
+  1080p HEVC HDR film at the same position, in its original quality.
+- Opening, starting and exiting are timed from recordings of the screen, to
+  within about 20 ms. Closing is timed until every process has ended.
+- RAM is the proportional set size (PSS) of all the app's processes. "After a
+  video" is 15 seconds after leaving it.
+- Both had been opened before, so files were already cached. A first start after
+  booting takes longer.
+- Settings were left at their defaults. The official app then copies decoded
+  video through system memory, which explains part of its CPU use.
+- Sound was off for both, and Jellyrust was built with `--features e2e` to
+  script it.
+
+</details>
 
 ## Build
 
@@ -82,15 +115,7 @@ buttons of a mouse, or Alt+Left and Alt+Right, go back and forward.
   is freed 10 seconds after the last one.
 - Freed memory goes back to the system right away. See `src/memory.rs`.
 
-Memory used by the app alone, with an AMD graphics card and a 1080p film:
-
-| State                 | RAM   |
-| --------------------- | ----- |
-| Browsing              | 28 MB |
-| Playing               | 94 MB |
-| After closing a video | 58 MB |
-
-Most of the 28 MB belongs to the OpenGL driver.
+Most of what's left on the home page belongs to the OpenGL driver.
 
 ## Known limits
 
@@ -107,3 +132,10 @@ cargo audit
 
 `--features e2e` adds a scripted UI driver, described in `src/e2e.rs`. It also
 disables sound. Don't ship builds that have it.
+
+## Credits
+
+The Jellyfin logo in the benchmark charts belongs to the
+[Jellyfin project](https://github.com/jellyfin/jellyfin-ux) and is licensed under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Jellyrust isn't
+affiliated with Jellyfin.
