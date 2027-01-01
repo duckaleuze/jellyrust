@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const PAGE_SIZE: usize = 100;
+const MAX_HISTORY: usize = 50;
 const TOAST_TIME: Duration = Duration::from_secs(6);
 /// How long an unused video player is kept around for the next video.
 const MPV_IDLE: Duration = Duration::from_secs(30);
@@ -39,7 +40,7 @@ pub enum Route {
 pub enum Action {
     Go(Route),
     Back,
-    Home,
+    Forward,
     Open(Item),
     Play { item: Item, from_start: bool },
     LoadPage { id: String, page: usize },
@@ -129,6 +130,8 @@ pub struct App {
     store: Store,
     login: LoginForm,
     routes: Vec<Route>,
+    /// Pages that were left by going back, most recent last.
+    forward: Vec<Route>,
     search: String,
     searched: String,
     search_due: Option<Instant>,
@@ -162,6 +165,7 @@ impl App {
             store: Store::default(),
             login: LoginForm { server: config.last_server.clone(), ..Default::default() },
             routes: vec![Route::Home],
+            forward: Vec::new(),
             search: String::new(),
             searched: String::new(),
             search_due: None,
@@ -201,6 +205,7 @@ impl App {
         self.images.set_api(Some(api));
         self.store = Store::default();
         self.routes = vec![Route::Home];
+        self.forward.clear();
         self.load_home();
     }
 
@@ -214,6 +219,7 @@ impl App {
         self.images.set_api(None);
         self.store = Store::default();
         self.routes = vec![Route::Home];
+        self.forward.clear();
         self.search.clear();
         self.searched.clear();
         self.search_due = None;
@@ -395,12 +401,23 @@ impl App {
             self.routes.pop();
         }
         self.routes.push(route);
+        self.forward.clear();
+        if self.routes.len() > MAX_HISTORY {
+            self.routes.remove(0);
+        }
         self.refresh_page();
     }
 
     fn back(&mut self) {
         if self.routes.len() > 1 {
-            self.routes.pop();
+            self.forward.extend(self.routes.pop());
+            self.refresh_page();
+        }
+    }
+
+    fn forward(&mut self) {
+        if let Some(route) = self.forward.pop() {
+            self.routes.push(route);
             self.refresh_page();
         }
     }
@@ -508,10 +525,7 @@ impl App {
         match action {
             Action::Go(route) => self.go(route),
             Action::Back => self.back(),
-            Action::Home => {
-                self.routes.clear();
-                self.go(Route::Home);
-            }
+            Action::Forward => self.forward(),
             Action::Open(item) => self.open(item),
             Action::Play { item, from_start } => self.play(item, from_start, ctx),
             Action::LoadPage { id, page } => {
@@ -620,9 +634,16 @@ impl App {
             if back {
                 actions.push(Action::Back);
             }
+            if ui.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowRight)) {
+                actions.push(Action::Forward);
+            }
         }
-        if ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra1)) {
+        // The side buttons of a mouse.
+        if ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1)) {
             actions.push(Action::Back);
+        }
+        if ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra2)) {
+            actions.push(Action::Forward);
         }
         if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5)) {
             actions.push(Action::Refresh);

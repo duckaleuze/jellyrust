@@ -2,6 +2,7 @@
 //!
 //! `JELLYRUST_E2E` names a script with one command per line:
 //! `wait MS`, `move X Y`, `click X Y`, `wheel DY`, `key NAME`, `text STRING`,
+//! `side back|forward`, `mem LABEL`,
 //! `textenv VAR`, `shot FILE.ppm`, `state`, `quit`.
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, pos2, vec2};
@@ -78,6 +79,18 @@ impl Driver {
                 pressed: command == "press",
                 modifiers: Modifiers::NONE,
             }),
+            "side" => {
+                let button = if rest == "back" { PointerButton::Extra1 } else { PointerButton::Extra2 };
+                for pressed in [true, false] {
+                    input.events.push(Event::PointerButton {
+                        pos: self.pointer,
+                        button,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+            }
+            "mem" => println!("mem {rest:<22} {}", memory()),
             "wheel" => input.events.push(Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 source: egui::MouseWheelSource::Unknown,
@@ -112,4 +125,30 @@ impl Driver {
             other => panic!("unknown e2e command {other}"),
         }
     }
+}
+
+/// Memory used by this process alone, and by its graphics buffers, in MB.
+fn memory() -> String {
+    let field = |text: &str, key: &str| -> u64 {
+        let values = text.lines().filter_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok());
+        values.sum()
+    };
+    let smaps = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
+    let (clean, dirty) = (field(&smaps, "Private_Clean:"), field(&smaps, "Private_Dirty:"));
+    // Every descriptor of the same client reports the same numbers.
+    let gpu = std::fs::read_dir("/proc/self/fdinfo").into_iter().flatten().flatten().filter_map(|entry| {
+        let info = std::fs::read_to_string(entry.path()).ok()?;
+        info.contains("drm-client-id").then(|| (field(&info, "drm-memory-vram:"), field(&info, "drm-memory-gtt:")))
+    });
+    let (vram, gtt) = gpu.max().unwrap_or_default();
+    format!(
+        "private={:.1} (dirty={:.1}) pss={:.1} rss={:.1} vram={:.1} gtt={:.1} threads={}",
+        (clean + dirty) as f64 / 1024.0,
+        dirty as f64 / 1024.0,
+        field(&smaps, "Pss:") as f64 / 1024.0,
+        field(&smaps, "Rss:") as f64 / 1024.0,
+        vram as f64 / 1024.0,
+        gtt as f64 / 1024.0,
+        std::fs::read_dir("/proc/self/task").map_or(0, Iterator::count),
+    )
 }

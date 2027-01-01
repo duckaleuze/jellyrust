@@ -17,6 +17,9 @@ pub enum Icon {
     Check,
     Heart,
     Star,
+    Subtitles,
+    Audio,
+    Settings,
 }
 
 pub fn paint(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Color32) {
@@ -85,6 +88,32 @@ pub fn paint(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Colo
             painter.circle_filled(p(-4.1, -3.2), 4.9 * s, color);
             painter.circle_filled(p(4.1, -3.2), 4.9 * s, color);
             fill(vec![p(-8.3, -0.7), p(0.0, -4.5), p(8.3, -0.7), p(0.0, 9.0)]);
+        }
+        Icon::Subtitles => {
+            let frame = Rect::from_two_pos(p(-10.0, -7.5), p(10.0, 7.5));
+            painter.rect_stroke(frame, 2.5 * s, stroke, StrokeKind::Middle);
+            for (y, split) in [(0.0, 2.5), (3.8, -2.5)] {
+                bar(-6.5, y - 0.9, split - 1.2, y + 0.9);
+                bar(split + 1.2, y - 0.9, 6.5, y + 0.9);
+            }
+        }
+        Icon::Audio => {
+            // Two joined notes.
+            for x in [-5.5, 6.0] {
+                let lift = if x > 0.0 { -2.0 } else { 0.0 };
+                painter.circle_filled(p(x - 1.3, 6.5 + lift), 3.2 * s, color);
+                bar(x, -7.0 + lift, x + 1.9, 6.5 + lift);
+            }
+            fill(vec![p(-5.5, -7.0), p(7.9, -9.4), p(7.9, -5.4), p(-5.5, -3.0)]);
+        }
+        Icon::Settings => {
+            painter.circle_stroke(center, 5.0 * s, Stroke::new(3.2 * s, color));
+            for i in 0..8 {
+                let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                // `along` points outwards from the center, `across` sideways.
+                let at = |along: f32, across: f32| p(cos * along - sin * across, sin * along + cos * across);
+                fill(vec![at(5.5, -2.4), at(10.6, -1.6), at(10.6, 1.6), at(5.5, 2.4)]);
+            }
         }
         Icon::Star => {
             let spike = |i: i32, radius: f32| {

@@ -49,7 +49,8 @@ Add `--features accessibility` for screen reader support.
 | N                    | Next episode         |
 | Esc                  | Leave                |
 
-Elsewhere, `/` or Ctrl+F searches, Esc goes back and F5 refreshes.
+Elsewhere, `/` or Ctrl+F searches, Esc goes back and F5 refreshes. The side
+buttons of a mouse, or Alt+Left and Alt+Right, go back and forward.
 
 ## Security
 

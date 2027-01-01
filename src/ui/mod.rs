@@ -49,7 +49,7 @@ pub fn top_bar(ui: &mut egui::Ui, bar: &TopBar<'_>, search: &mut String, actions
                 ui.add(Button::new(text).frame_when_inactive(selected)).clicked()
             };
             if tab(ui, "Home", *bar.route == Route::Home) {
-                actions.push(Action::Home);
+                actions.push(Action::Go(Route::Home));
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -90,8 +90,10 @@ pub fn top_bar(ui: &mut egui::Ui, bar: &TopBar<'_>, search: &mut String, actions
 }
 
 fn account_menu(ui: &mut egui::Ui, bar: &TopBar<'_>, actions: &mut Vec<Action>) {
-    ui.menu_button(bar.user, |ui| {
-        ui.set_min_width(220.0);
+    let button = icon_button(ui, Icon::Settings, 20.0, "Settings and account");
+    egui::Popup::menu(&button).align(egui::RectAlign::BOTTOM_END).gap(4.0).show(|ui| {
+        ui.set_min_width(240.0);
+        ui.label(bar.user);
         ui.label(RichText::new(bar.server).small().color(theme::MUTED));
         ui.separator();
         ui.menu_button("Streaming quality", |ui| {

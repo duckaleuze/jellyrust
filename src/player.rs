@@ -452,6 +452,9 @@ impl Player {
         }
 
         let mut outcome = Outcome::Continue;
+        if ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1)) {
+            outcome = Outcome::Close;
+        }
         if !menu_open {
             if surface.double_clicked() {
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
@@ -709,7 +712,7 @@ impl Player {
         let title =
             |stream: &MediaStream| stream.display_title.clone().unwrap_or_else(|| format!("Track {}", stream.index));
         let current = config.max_bitrate;
-        menu(ui, "Quality", |ui| {
+        menu(ui, Icon::Settings, "Quality", |ui| {
             for (bitrate, label) in BITRATES {
                 if ui.selectable_label(bitrate == current, label).clicked() && bitrate != current {
                     config.max_bitrate = bitrate;
@@ -721,7 +724,7 @@ impl Player {
 
         let audio: Vec<_> = self.streams("Audio").map(|s| (s.index, title(s))).collect();
         if audio.len() > 1 {
-            menu(ui, "Audio", |ui| {
+            menu(ui, Icon::Audio, "Audio", |ui| {
                 for (index, label) in audio {
                     let selected = self.audio == Some(index);
                     if ui.selectable_label(selected, label).clicked() && !selected {
@@ -733,7 +736,7 @@ impl Player {
 
         let subtitles: Vec<_> = self.streams("Subtitle").map(|s| (s.index, title(s))).collect();
         if !subtitles.is_empty() {
-            menu(ui, "Subtitles", |ui| {
+            menu(ui, Icon::Subtitles, "Subtitles", |ui| {
                 let options = std::iter::once((None, "Off".to_owned()))
                     .chain(subtitles.into_iter().map(|(index, label)| (Some(index), label)));
                 for (index, label) in options {
@@ -747,10 +750,11 @@ impl Player {
     }
 }
 
-fn menu(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui)) {
-    let button = ui.add(egui::Button::new(label).frame_when_inactive(false));
+fn menu(ui: &mut Ui, icon: Icon, label: &str, content: impl FnOnce(&mut Ui)) {
+    let button = icon_button(ui, icon, 21.0, label);
     Popup::menu(&button).align(egui::RectAlign::TOP_END).gap(8.0).show(|ui| {
         ui.set_min_width(180.0);
+        ui.label(RichText::new(label).small().color(theme::MUTED));
         egui::ScrollArea::vertical().max_height(360.0).show(ui, content);
     });
 }
