@@ -8,6 +8,7 @@ mod e2e;
 #[cfg(target_os = "linux")]
 mod idle;
 mod images;
+mod memory;
 mod mpv;
 mod net;
 mod player;
@@ -17,6 +18,7 @@ mod ui;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    memory::configure();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Jellyrust")

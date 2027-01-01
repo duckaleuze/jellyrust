@@ -3,7 +3,6 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -84,6 +83,12 @@ pub struct UserData {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
+pub struct ImageTags {
+    primary: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
 pub struct Item {
     #[serde(deserialize_with = "nullable")]
     pub id: String,
@@ -105,7 +110,7 @@ pub struct Item {
     pub index_number: Option<i32>,
     pub parent_index_number: Option<i32>,
     #[serde(deserialize_with = "nullable")]
-    pub image_tags: HashMap<String, String>,
+    pub image_tags: ImageTags,
     #[serde(deserialize_with = "nullable")]
     pub backdrop_image_tags: Vec<String>,
     pub parent_backdrop_item_id: Option<String>,
@@ -369,7 +374,10 @@ fn build_agent() -> Agent {
         // the unauthenticated probe in `discover` does.
         .max_redirects(0)
         .max_redirects_will_error(false)
-        .max_idle_connections_per_host(10)
+        .max_idle_connections_per_host(6)
+        // The defaults add up to 256 KB for every open connection.
+        .input_buffer_size(32 * 1024)
+        .output_buffer_size(8 * 1024)
         .build()
         .into()
 }
@@ -857,7 +865,7 @@ impl ImageRef {
         {
             return Some(Self::new(series, ImageKind::Primary, tag));
         }
-        Some(Self::new(&item.id, ImageKind::Primary, item.image_tags.get("Primary")?))
+        Some(Self::new(&item.id, ImageKind::Primary, item.image_tags.primary.as_ref()?))
     }
 
     pub fn backdrop(item: &Item) -> Option<Self> {
@@ -871,7 +879,7 @@ impl ImageRef {
     /// A 16:9 image: the episode's own still, otherwise a backdrop.
     pub fn wide(item: &Item) -> Option<Self> {
         if item.kind == "Episode"
-            && let Some(tag) = item.image_tags.get("Primary")
+            && let Some(tag) = &item.image_tags.primary
         {
             return Some(Self::new(&item.id, ImageKind::Still, tag));
         }

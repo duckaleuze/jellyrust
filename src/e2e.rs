@@ -6,8 +6,10 @@
 //! `textenv VAR`, `shot FILE.ppm`, `state`, `quit`.
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, pos2, vec2};
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::VecDeque;
 use std::io::Write as _;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub struct Driver {
@@ -127,6 +129,34 @@ impl Driver {
     }
 }
 
+/// Counts what Rust code has allocated, to tell live data from allocator overhead.
+struct Counting;
+
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+// SAFETY: Forwards everything to the system allocator unchanged.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        LIVE.fetch_add(layout.size(), Ordering::Relaxed);
+        // SAFETY: Same contract as ours.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        // SAFETY: Same contract as ours.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        LIVE.fetch_add(size, Ordering::Relaxed);
+        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        // SAFETY: Same contract as ours.
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
 /// Memory used by this process alone, and by its graphics buffers, in MB.
 fn memory() -> String {
     let field = |text: &str, key: &str| -> u64 {
@@ -141,8 +171,14 @@ fn memory() -> String {
         info.contains("drm-client-id").then(|| (field(&info, "drm-memory-vram:"), field(&info, "drm-memory-gtt:")))
     });
     let (vram, gtt) = gpu.max().unwrap_or_default();
+    // SAFETY: No preconditions.
+    let heap = unsafe { libc::mallinfo2() };
     format!(
-        "private={:.1} (dirty={:.1}) pss={:.1} rss={:.1} vram={:.1} gtt={:.1} threads={}",
+        "rust={:.1} malloc={:.1} unused={:.1} | huge={:.1} private={:.1} (dirty={:.1}) pss={:.1} rss={:.1} vram={:.1} gtt={:.1} threads={}",
+        LIVE.load(Ordering::Relaxed) as f64 / 1048576.0,
+        (heap.uordblks + heap.hblkhd) as f64 / 1048576.0,
+        heap.fordblks as f64 / 1048576.0,
+        field(&smaps, "AnonHugePages:") as f64 / 1024.0,
         (clean + dirty) as f64 / 1024.0,
         dirty as f64 / 1024.0,
         field(&smaps, "Pss:") as f64 / 1024.0,

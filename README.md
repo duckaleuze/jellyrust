@@ -21,14 +21,14 @@ Music, live TV, books and photos aren't supported.
 
 ## Build
 
-You need Rust 1.92 or later, a C compiler, and libmpv 2 with its headers or
-development package:
+You need Rust 1.92 or later and a C compiler. To play video you also need
+libmpv 2, which is loaded when the first video starts:
 
 | Distribution  | Packages                         |
 | ------------- | -------------------------------- |
 | Arch          | `mpv base-devel`                 |
-| Fedora        | `mpv-devel gcc`                  |
-| Debian/Ubuntu | `libmpv-dev build-essential`     |
+| Fedora        | `mpv-libs gcc`                   |
+| Debian/Ubuntu | `libmpv2 build-essential`        |
 
 ```sh
 cargo build --release
@@ -78,6 +78,19 @@ buttons of a mouse, or Alt+Left and Alt+Right, go back and forward.
 - Libraries load a page at a time, and only visible rows are laid out.
 - Video is drawn once per video frame, without copies through system memory on
   Wayland with VA-API.
+- mpv and its 200 or so libraries are loaded for the first video, and the player
+  is freed 10 seconds after the last one.
+- Freed memory goes back to the system right away. See `src/memory.rs`.
+
+Memory used by the app alone, with an AMD graphics card and a 1080p film:
+
+| State                 | RAM   |
+| --------------------- | ----- |
+| Browsing              | 28 MB |
+| Playing               | 94 MB |
+| After closing a video | 58 MB |
+
+Most of the 28 MB belongs to the OpenGL driver.
 
 ## Known limits
 

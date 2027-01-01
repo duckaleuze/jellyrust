@@ -12,6 +12,9 @@ pub type GetProcAddress = Arc<dyn Fn(&CStr) -> *const c_void + Send + Sync>;
 
 mod ffi {
     use super::*;
+    use libloading::Library;
+    use std::mem::ManuallyDrop;
+    use std::sync::OnceLock;
 
     #[repr(C)]
     pub struct Handle {
@@ -82,36 +85,85 @@ mod ffi {
     pub const PARAM_WL_DISPLAY: c_int = 9;
     pub const PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
 
-    unsafe extern "C" {
-        pub fn mpv_create() -> *mut Handle;
-        pub fn mpv_initialize(ctx: *mut Handle) -> c_int;
-        pub fn mpv_terminate_destroy(ctx: *mut Handle);
-        pub fn mpv_error_string(error: c_int) -> *const c_char;
-        pub fn mpv_set_option_string(ctx: *mut Handle, name: *const c_char, data: *const c_char) -> c_int;
-        pub fn mpv_set_property_string(ctx: *mut Handle, name: *const c_char, data: *const c_char) -> c_int;
-        pub fn mpv_command_async(ctx: *mut Handle, userdata: u64, args: *const *const c_char) -> c_int;
-        pub fn mpv_command(ctx: *mut Handle, args: *const *const c_char) -> c_int;
-        pub fn mpv_observe_property(ctx: *mut Handle, userdata: u64, name: *const c_char, format: c_int) -> c_int;
-        pub fn mpv_wait_event(ctx: *mut Handle, timeout: f64) -> *mut Event;
-        pub fn mpv_set_wakeup_callback(
+    /// Declares functions that are looked up in libmpv when it's loaded.
+    macro_rules! functions {
+        ($($(#[$doc:meta])* fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
+            struct Functions {
+                $($name: unsafe extern "C" fn($($ty),*) $(-> $ret)?,)*
+            }
+
+            impl Functions {
+                /// # Safety
+                /// `library` must be libmpv with client API version 2.
+                unsafe fn find(library: &Library) -> Result<Self, libloading::Error> {
+                    // SAFETY: The signatures match mpv's headers.
+                    unsafe { Ok(Self { $($name: *library.get(concat!(stringify!($name), "\0").as_bytes())?,)* }) }
+                }
+            }
+
+            $(
+                /// # Safety
+                /// See mpv's headers.
+                pub unsafe fn $name($($arg: $ty),*) $(-> $ret)? {
+                    let functions = FUNCTIONS.get().expect("libmpv is loaded before anything uses it");
+                    // SAFETY: Guaranteed by the caller.
+                    unsafe { (functions.$name)($($arg),*) }
+                }
+            )*
+        };
+    }
+
+    static FUNCTIONS: OnceLock<Functions> = OnceLock::new();
+
+    /// Loads libmpv. This waits until the first video because it pulls in some
+    /// 200 other libraries, which take 16 MB and delay startup by 30 ms.
+    pub fn load() -> Result<(), String> {
+        if FUNCTIONS.get().is_some() {
+            return Ok(());
+        }
+        // SAFETY: Loading libmpv runs no code with preconditions, and it's found
+        // through the system's library path like any linked library. The version
+        // in the name guarantees the API. It's never unloaded, because some of
+        // its dependencies don't support that.
+        let functions = unsafe {
+            let library =
+                ManuallyDrop::new(Library::new("libmpv.so.2").map_err(|_| "mpv isn't installed (libmpv.so.2)")?);
+            Functions::find(&library).map_err(|e| format!("mpv is too old: {e}"))?
+        };
+        let _ = FUNCTIONS.set(functions);
+        Ok(())
+    }
+
+    functions! {
+        fn mpv_create() -> *mut Handle;
+        fn mpv_initialize(ctx: *mut Handle) -> c_int;
+        fn mpv_terminate_destroy(ctx: *mut Handle);
+        fn mpv_error_string(error: c_int) -> *const c_char;
+        fn mpv_set_option_string(ctx: *mut Handle, name: *const c_char, data: *const c_char) -> c_int;
+        fn mpv_set_property_string(ctx: *mut Handle, name: *const c_char, data: *const c_char) -> c_int;
+        fn mpv_command_async(ctx: *mut Handle, userdata: u64, args: *const *const c_char) -> c_int;
+        fn mpv_command(ctx: *mut Handle, args: *const *const c_char) -> c_int;
+        fn mpv_observe_property(ctx: *mut Handle, userdata: u64, name: *const c_char, format: c_int) -> c_int;
+        fn mpv_wait_event(ctx: *mut Handle, timeout: f64) -> *mut Event;
+        fn mpv_set_wakeup_callback(
             ctx: *mut Handle,
             cb: Option<unsafe extern "C" fn(*mut c_void)>,
             data: *mut c_void,
         );
 
-        pub fn mpv_render_context_create(
+        fn mpv_render_context_create(
             res: *mut *mut RenderContext,
             mpv: *mut Handle,
             params: *mut RenderParam,
         ) -> c_int;
-        pub fn mpv_render_context_set_update_callback(
+        fn mpv_render_context_set_update_callback(
             ctx: *mut RenderContext,
             cb: Option<unsafe extern "C" fn(*mut c_void)>,
             data: *mut c_void,
         );
-        pub fn mpv_render_context_update(ctx: *mut RenderContext) -> u64;
-        pub fn mpv_render_context_render(ctx: *mut RenderContext, params: *mut RenderParam) -> c_int;
-        pub fn mpv_render_context_free(ctx: *mut RenderContext);
+        fn mpv_render_context_update(ctx: *mut RenderContext) -> u64;
+        fn mpv_render_context_render(ctx: *mut RenderContext, params: *mut RenderParam) -> c_int;
+        fn mpv_render_context_free(ctx: *mut RenderContext);
     }
 }
 
@@ -238,12 +290,21 @@ const OPTIONS: &[(&str, &str)] = &[
     ("idle", "yes"),
     ("audio-client-name", "Jellyrust"),
     ("user-agent", concat!("Jellyrust/", env!("CARGO_PKG_VERSION"))),
-    // Buffering. Generous enough to ride out a slow disk, without hoarding RAM.
+    // Buffering. By default mpv keeps filling its buffer until it's full, whatever
+    // the bitrate. Twenty seconds ride out a hiccup or a disk spinning up, and the
+    // size only matters above 25 Mbps.
     ("cache", "yes"),
-    ("demuxer-max-bytes", "96MiB"),
-    ("demuxer-max-back-bytes", "32MiB"),
-    ("demuxer-readahead-secs", "30"),
+    ("cache-secs", "20"),
+    ("demuxer-max-bytes", "64MiB"),
+    ("demuxer-max-back-bytes", "8MiB"),
+    ("demuxer-donate-buffer", "no"),
     ("network-timeout", "60"),
+    ("curl-buffer-size", "1MiB"),
+    // Each extra thread keeps its own decoder state and frames, about 5 MB, while
+    // the graphics card does the actual work. Doesn't affect software decoding.
+    ("hwdec-threads", "1"),
+    // The interface draws its own. This doesn't include subtitles.
+    ("video-osd", "no"),
     // Hardening and isolation from the user's own mpv setup.
     ("config", "no"),
     ("load-scripts", "no"),
@@ -274,6 +335,7 @@ impl Mpv {
         display: NativeDisplay,
         wake: impl Fn(Wake) + Send + Sync + 'static,
     ) -> Result<Self, String> {
+        ffi::load()?;
         // SAFETY: No preconditions. Rust programs keep LC_NUMERIC at "C", which
         // mpv requires, because nothing here calls setlocale for it.
         let handle = unsafe { ffi::mpv_create() };
@@ -291,14 +353,25 @@ impl Mpv {
         for (name, value) in OPTIONS {
             match mpv.set_option(name, value) {
                 // Missing when mpv was built without scripting or curl, in which
-                // case there's nothing to turn off.
-                Err(_) if matches!(*name, "osc" | "ytdl" | "load-scripts" | "curl-max-redirects") => {}
+                // case there's nothing to turn off, or in older versions.
+                Err(_)
+                    if matches!(
+                        *name,
+                        "osc" | "ytdl" | "load-scripts" | "curl-max-redirects" | "curl-buffer-size" | "hwdec-threads"
+                    ) => {}
                 result => result.map_err(|e| format!("mpv option {name}: {e}"))?,
             }
         }
         // Test runs shouldn't play sound out loud.
         #[cfg(feature = "e2e")]
-        mpv.set_option("ao", "null")?;
+        {
+            mpv.set_option("ao", "null")?;
+            // For comparing settings: "name=value name=value".
+            for option in std::env::var("JELLYRUST_MPV").unwrap_or_default().split_whitespace() {
+                let (name, value) = option.split_once('=').ok_or("expected name=value")?;
+                mpv.set_option(name, value)?;
+            }
+        }
         // SAFETY: `handle` is valid and not yet initialized.
         check(unsafe { ffi::mpv_initialize(handle) })?;
 

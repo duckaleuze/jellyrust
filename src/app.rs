@@ -6,7 +6,7 @@ use crate::images::{self, Images};
 use crate::mpv::{GetProcAddress, Mpv, NativeDisplay, Wake};
 use crate::net::{Msg, Net, Res};
 use crate::player::{Outcome, Player};
-use crate::{theme, ui};
+use crate::{memory, theme, ui};
 use eframe::egui::{self, Key, Modifiers, ViewportCommand};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use std::collections::{HashMap, HashSet};
@@ -17,7 +17,11 @@ pub const PAGE_SIZE: usize = 100;
 const MAX_HISTORY: usize = 50;
 const TOAST_TIME: Duration = Duration::from_secs(6);
 /// How long an unused video player is kept around for the next video.
-const MPV_IDLE: Duration = Duration::from_secs(30);
+const MPV_IDLE: Duration = Duration::from_secs(10);
+/// How long after the last activity to return freed memory to the system.
+const TRIM_DELAY: Duration = Duration::from_millis(1500);
+/// Pages of a library kept in memory.
+const MAX_PAGES: usize = 8;
 /// Longer than a frame at 24 fps, so that events are handled along with the next
 /// video frame instead of causing a repaint of their own.
 const EVENT_DELAY: Duration = Duration::from_millis(60);
@@ -68,6 +72,16 @@ pub struct Library {
 impl Library {
     fn new(item: Item) -> Self {
         Self { item, sort: Sort::default(), total: None, pages: HashMap::new(), requested: HashSet::new(), error: None }
+    }
+
+    /// Makes room for `page` by dropping those furthest away from it.
+    fn forget_far_pages(&mut self, page: usize) {
+        while self.pages.len() >= MAX_PAGES
+            && let Some(far) = self.pages.keys().copied().max_by_key(|p| p.abs_diff(page))
+        {
+            self.pages.remove(&far);
+            self.requested.remove(&far);
+        }
     }
 
     fn reset(&mut self) {
@@ -140,6 +154,7 @@ pub struct App {
     /// Created on demand, and freed a while after the last video.
     mpv: Option<Mpv>,
     mpv_used: Instant,
+    trim_at: Option<Instant>,
     get_proc_address: Option<GetProcAddress>,
     display: NativeDisplay,
     #[cfg(target_os = "linux")]
@@ -173,6 +188,7 @@ impl App {
             player: None,
             mpv: None,
             mpv_used: Instant::now(),
+            trim_at: None,
             get_proc_address: cc.get_proc_address.clone(),
             display,
             #[cfg(target_os = "linux")]
@@ -492,6 +508,21 @@ impl App {
         let title = format!("{} – Jellyrust", item.name);
         ctx.send_viewport_cmd(ViewportCommand::Title(title));
         self.player = Some(Player::new(item, from_start, &self.net, &self.config));
+        self.images.shrink();
+    }
+
+    fn trim_soon(&mut self) {
+        self.trim_at = Some(Instant::now() + TRIM_DELAY);
+    }
+
+    fn trim(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.trim_at else { return };
+        if let Some(wait) = at.checked_duration_since(Instant::now()) {
+            ctx.request_repaint_after(wait);
+        } else {
+            self.trim_at = None;
+            memory::trim();
+        }
     }
 
     /// Must be called from `ui`, where the GL context is current.
@@ -503,7 +534,7 @@ impl App {
                 Some(left) => ctx.request_repaint_after(left),
                 None => {
                     self.mpv = None;
-                    release_memory();
+                    memory::trim();
                 }
             }
         }
@@ -533,6 +564,7 @@ impl App {
                     && library.error.is_none()
                     && library.requested.insert(page)
                 {
+                    library.forget_far_pages(page);
                     self.net.browse(library.item.clone(), library.sort, page, PAGE_SIZE);
                 }
             }
@@ -666,6 +698,7 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Some(msg) = self.net.poll() {
             self.handle(msg);
+            self.trim_soon();
         }
         self.run_search(ctx);
 
@@ -694,7 +727,9 @@ impl eframe::App for App {
             let outcome = player.ui(ui, mpv, &self.net, &mut self.config);
             self.finish(outcome, &ctx);
         } else {
-            self.images.begin_frame();
+            if self.images.begin_frame() {
+                self.trim_soon();
+            }
             let mut actions = Vec::new();
             if self.net.api().is_some() {
                 self.main_ui(ui, &mut actions);
@@ -709,6 +744,7 @@ impl eframe::App for App {
             }
         }
         self.toast_ui(&ctx);
+        self.trim(&ctx);
 
         #[cfg(feature = "e2e")]
         if let Some(driver) = &mut self.driver {
@@ -724,8 +760,15 @@ impl eframe::App for App {
         }
     }
 
-    #[cfg(feature = "e2e")]
+    #[cfg_attr(not(feature = "e2e"), expect(unused_variables))]
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        // egui makes its font texture as wide as the graphics card allows, which
+        // costs 2 MB here and another 2 MB on the card before any text is drawn.
+        if let Some(side) = &mut input.max_texture_side {
+            *side = (*side).min(images::MAX_DIMENSION);
+        }
+
+        #[cfg(feature = "e2e")]
         if let Some(driver) = &mut self.driver {
             driver.inject(ctx, input);
         }
@@ -750,15 +793,6 @@ impl eframe::App for App {
     }
 }
 
-/// Returns freed video buffers to the system, which glibc otherwise hangs on to.
-fn release_memory() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: No preconditions, and safe to call from any thread.
-    unsafe {
-        libc::malloc_trim(0);
-    }
-}
-
 impl App {
     fn finish(&mut self, outcome: Outcome, ctx: &egui::Context) {
         match outcome {
@@ -769,5 +803,24 @@ impl App {
             }
             Outcome::Play(item) => self.play(*item, true, ctx),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libraries_keep_only_nearby_pages() {
+        let mut library = Library::new(Item::default());
+        for page in 0..MAX_PAGES + 3 {
+            library.requested.insert(page);
+            library.forget_far_pages(page);
+            library.pages.insert(page, Vec::new());
+        }
+        assert_eq!(library.pages.len(), MAX_PAGES);
+        assert!(!library.pages.contains_key(&0) && library.pages.contains_key(&(MAX_PAGES + 2)));
+        // A dropped page can be fetched again.
+        assert!(library.requested.insert(0));
     }
 }

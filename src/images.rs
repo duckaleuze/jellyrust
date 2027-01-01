@@ -15,10 +15,11 @@ use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
-const WORKERS: usize = 6;
-const TEXTURE_BUDGET: usize = 128 * 1024 * 1024;
+const WORKERS: usize = 4;
+/// Several screens' worth. Anything older comes back from disk in milliseconds.
+const TEXTURE_BUDGET: usize = 48 * 1024 * 1024;
 const DISK_BUDGET: u64 = 256 * 1024 * 1024;
-const MAX_DIMENSION: usize = 4096;
+pub const MAX_DIMENSION: usize = 4096;
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 const FADE: f32 = 0.15;
 
@@ -124,9 +125,12 @@ impl Images {
         None
     }
 
-    pub fn begin_frame(&mut self) {
+    /// Returns whether new images have arrived.
+    pub fn begin_frame(&mut self) -> bool {
         self.frame += 1;
+        let mut arrived = false;
         while let Ok((key, texture)) = self.results.try_recv() {
+            arrived = true;
             let slot = match texture {
                 Some(texture) => {
                     let [w, h] = texture.resolution();
@@ -140,6 +144,7 @@ impl Images {
                 self.bytes -= old.bytes;
             }
         }
+        arrived
     }
 
     pub fn end_frame(&mut self) {
@@ -154,12 +159,17 @@ impl Images {
             self.shared.ready.notify_all();
         }
         if self.bytes > TEXTURE_BUDGET {
-            self.evict();
+            self.evict(TEXTURE_BUDGET / 4 * 3);
         }
     }
 
-    /// Drops the least recently used textures until a quarter of the budget is free.
-    fn evict(&mut self) {
+    /// Keeps only what the last page showed, for while a video covers it.
+    pub fn shrink(&mut self) {
+        self.evict(0);
+    }
+
+    /// Drops the least recently used textures until at most `target` bytes are left.
+    fn evict(&mut self, target: usize) {
         let mut old: Vec<(u64, Key, usize)> = self
             .slots
             .iter()
@@ -170,7 +180,7 @@ impl Images {
             .collect();
         old.sort_unstable();
         for (_, key, bytes) in old {
-            if self.bytes <= TEXTURE_BUDGET / 4 * 3 {
+            if self.bytes <= target {
                 break;
             }
             self.slots.remove(&key);
@@ -247,17 +257,19 @@ fn cache_path(image: &ImageRef, width: u32) -> Option<PathBuf> {
 
 fn decode(bytes: &[u8]) -> Option<ColorImage> {
     let options = DecoderOptions::default()
-        .jpeg_set_out_colorspace(ColorSpace::RGB)
+        .jpeg_set_out_colorspace(ColorSpace::RGBA)
         .set_max_width(MAX_DIMENSION)
         .set_max_height(MAX_DIMENSION);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
-    let pixels = decoder.decode().ok()?;
+    decoder.decode_headers().ok()?;
     let info = decoder.info()?;
     let size = [usize::from(info.width), usize::from(info.height)];
-    if size[0] == 0 || size[1] == 0 || pixels.len() != size[0] * size[1] * 3 {
+    if size[0] == 0 || size[1] == 0 || decoder.output_buffer_size()? != size[0] * size[1] * 4 {
         return None;
     }
-    let pixels = pixels.as_chunks::<3>().0.iter().map(|&[r, g, b]| Color32::from_rgb(r, g, b)).collect();
+    // Decodes straight into the final buffer instead of converting a copy.
+    let mut pixels = vec![Color32::BLACK; size[0] * size[1]];
+    decoder.decode_into(bytemuck::cast_slice_mut(&mut pixels)).ok()?;
     Some(ColorImage::new(size, pixels))
 }
 

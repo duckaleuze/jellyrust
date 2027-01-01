@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-const WORKERS: usize = 5;
+const WORKERS: usize = 4;
 
 pub type Res<T> = Result<T, ApiError>;
 
