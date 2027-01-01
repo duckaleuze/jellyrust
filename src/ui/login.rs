@@ -1,0 +1,85 @@
+use crate::api::is_insecure_remote;
+use crate::app::{Action, LoginForm};
+use crate::theme;
+use eframe::egui::{self, Button, CentralPanel, Frame, Key, Margin, RichText, TextEdit, vec2};
+
+pub fn login(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
+    CentralPanel::default().frame(Frame::new().fill(theme::BG)).show(ui, |ui| {
+        let width = 340.0_f32.min(ui.available_width() - 32.0);
+        let side = (ui.available_width() - width) / 2.0;
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.add_space((ui.clip_rect().height() / 2.0 - 230.0).max(24.0));
+            ui.horizontal(|ui| {
+                ui.add_space(side);
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    fields(ui, form, actions);
+                });
+            });
+        });
+    });
+}
+
+fn fields(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
+    ui.label(RichText::new("Jellyrust").size(32.0).strong());
+    ui.label(RichText::new("Sign in to your Jellyfin server").color(theme::MUTED));
+    ui.add_space(18.0);
+
+    let was_empty = form.server.is_empty();
+    let enabled = !form.busy;
+    let mut submit = false;
+    let (server, user, password) = ui
+        .add_enabled_ui(enabled, |ui| {
+            let mut field = |label: &str, hint: &'static str, value: &mut String, secret: bool| {
+                let label = ui.label(RichText::new(label).color(theme::MUTED));
+                let edit = TextEdit::singleline(value)
+                    .password(secret)
+                    .hint_text(hint)
+                    .desired_width(f32::INFINITY)
+                    .margin(Margin::symmetric(12, 10));
+                let response = ui.add(edit).labelled_by(label.id);
+                submit |= response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                ui.add_space(4.0);
+                response
+            };
+            let server = field("Server address", "192.168.1.10:8096", &mut form.server, false);
+            let user = field("Username", "", &mut form.user, false);
+            let password = field("Password", "", &mut form.password, true);
+            (server, user, password)
+        })
+        .inner;
+
+    if is_insecure_remote(&form.server) {
+        ui.label(
+            RichText::new(
+                "This address isn't encrypted. Your password could be read on the way there. Use https:// if you can.",
+            )
+            .small()
+            .color(theme::WARNING),
+        );
+    }
+    if let Some(error) = &form.error {
+        ui.label(RichText::new(error).color(theme::ERROR));
+    }
+    ui.add_space(8.0);
+
+    let complete = !form.server.trim().is_empty() && !form.user.trim().is_empty();
+    let label = if form.busy { "Signing in…" } else { "Sign in" };
+    let text = RichText::new(label).color(theme::ON_ACCENT).strong();
+    let button = Button::new(text).fill(theme::ACCENT).min_size(vec2(ui.available_width(), 42.0));
+    let clicked = ui.vertical_centered(|ui| ui.add_enabled(enabled && complete, button)).inner.clicked();
+    if (clicked || submit) && enabled && complete {
+        actions.push(Action::SignIn);
+    }
+
+    // Start at the first field that still needs filling in.
+    if ui.memory(|m| m.focused().is_none()) && ui.ctx().cumulative_frame_nr() < 3 {
+        if was_empty {
+            server.request_focus();
+        } else if form.user.is_empty() {
+            user.request_focus();
+        } else {
+            password.request_focus();
+        }
+    }
+}

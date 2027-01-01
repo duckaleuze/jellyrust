@@ -1,0 +1,65 @@
+[package]
+name = "jellyrust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+description = "A fast, native Jellyfin client built with egui and libmpv"
+publish = false
+
+[features]
+default = []
+# Screen reader support. Off by default because it pulls in a D-Bus stack.
+accessibility = ["eframe/accesskit"]
+# Scripted UI driver used for end-to-end testing. Never enable it in release builds.
+e2e = []
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "system_fonts",
+    "clipboard",
+    "wayland",
+    "x11",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3.6.1", default-features = false, features = [
+    "rustls-no-provider",
+    "platform-verifier",
+    "gzip",
+    "json",
+] }
+rustls = { version = "0.23", default-features = false, features = [
+    "aws_lc_rs",
+    "prefer-post-quantum",
+    "std",
+    "tls12",
+] }
+zune-jpeg = "0.5.19"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+raw-window-handle = "0.6"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

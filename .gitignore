@@ -1,0 +1,6 @@
+/target
+# Never commit local credentials or test scripts that contain them.
+.env
+.env.*
+*.local
+config.json
