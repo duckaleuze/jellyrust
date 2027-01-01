@@ -1,14 +1,16 @@
 //! Playback: session state, server reports and the on-screen controls.
 
-use crate::api::{Item, MediaStream, PlayOptions, Progress, ReportKind, Stream, TICKS_PER_SECOND};
+use crate::api::{
+    Item, MediaStream, PlayOptions, Previews, Progress, ReportKind, Segment, SegmentKind, Stream, TICKS_PER_SECOND,
+};
 use crate::config::Config;
 use crate::mpv::{Event, Mpv, Value};
 use crate::net::{Net, Res};
-use crate::theme;
 use crate::ui::{self, BITRATES, icon_button, icons::Icon, text_line};
+use crate::{report, theme};
 use eframe::egui::{
-    self, Align, Color32, CursorIcon, Key, Layout, Modifiers, Popup, Rect, RichText, Sense, Spinner, Ui, UiBuilder,
-    ViewportCommand, pos2, vec2,
+    self, Align, Color32, CursorIcon, Key, Layout, Modifiers, Popup, PopupCloseBehavior, Rect, RichText, Sense,
+    Spinner, Ui, UiBuilder, ViewportCommand, pos2, vec2,
 };
 use eframe::egui_glow::CallbackFn;
 use std::sync::Arc;
@@ -17,6 +19,21 @@ use std::time::{Duration, Instant};
 
 const CONTROLS_TIMEOUT: Duration = Duration::from_millis(2500);
 const NOTICE_TIME: Duration = Duration::from_secs(6);
+const SHORT_NOTICE_TIME: Duration = Duration::from_millis(1500);
+/// How long a button to skip something shows by itself. After that it comes and
+/// goes with the controls.
+const SKIP_TIME: Duration = Duration::from_secs(8);
+/// How long preview pictures stay in memory after the last look at them.
+const SHEET_TIME: Duration = Duration::from_secs(10);
+/// Credits that end this close to the end of the file are the last thing in it.
+const END_MARGIN: f64 = 20.0;
+const SPEEDS: [f64; 8] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
+const SUBTITLE_SIZES: [(f64, &str); 5] =
+    [(0.75, "Small"), (1.0, "Normal"), (1.25, "Large"), (1.5, "Larger"), (2.0, "Largest")];
+/// Of the preview pictures on the seek bar.
+const PREVIEW_WIDTH: f32 = 240.0;
+const DELAY_STEP: f64 = 0.1;
+const MAX_DELAY: f64 = 60.0;
 const REPORT_INTERVAL: Duration = Duration::from_secs(10);
 
 /// What the app should do after the player has run.
@@ -88,14 +105,28 @@ pub struct Player {
     report_now: bool,
 
     /// A short message, and when it disappears on its own.
-    notice: Option<(&'static str, Option<Instant>)>,
+    notice: Option<(String, Option<Instant>)>,
     last_activity: Instant,
     subtitles_raised: bool,
     dragging: Option<f32>,
+
+    segments: Vec<Segment>,
+    /// The start of the segment being played, and since when it has been.
+    in_segment: Option<(f64, Instant)>,
+    previews: Option<Previews>,
+    /// The sheet of preview pictures in memory. Without a picture if it couldn't
+    /// be loaded.
+    sheet: Option<(u32, Option<egui::TextureHandle>)>,
+    sheet_loading: bool,
+    sheet_used: Instant,
+    /// Whether the pointer is on the seek bar.
+    looking_ahead: bool,
+    speed: f64,
+    subtitle_delay: f64,
 }
 
 impl Player {
-    pub fn new(item: Item, from_start: bool, net: &Net, config: &Config) -> Self {
+    pub fn new(item: Item, from_start: bool, speed: f64, net: &Net, config: &Config) -> Self {
         let start = if from_start { 0.0 } else { item.resume_seconds() };
         let now = Instant::now();
         let mut player = Self {
@@ -123,8 +154,18 @@ impl Player {
             last_activity: now,
             subtitles_raised: false,
             dragging: None,
+            segments: Vec::new(),
+            in_segment: None,
+            previews: None,
+            sheet: None,
+            sheet_loading: false,
+            sheet_used: now,
+            looking_ahead: false,
+            speed,
+            subtitle_delay: 0.0,
             item,
         };
+        net.segments(player.item.id.clone());
         if player.item.kind == "Episode"
             && let Some(series) = player.item.series_id.clone()
         {
@@ -137,8 +178,12 @@ impl Player {
     #[cfg(feature = "e2e")]
     pub fn describe(&self) -> String {
         format!(
-            "{:?} phase={:?} pos={:.1}/{:.1} buffered={:.1} paused={} buffering={} hwdec={} transcoding={:?} audio={:?} sub={:?} vol={} tracks={} next={:?}",
+            "{:?} speed={} delay={:.1} segments={} sheet={:?} phase={:?} pos={:.1}/{:.1} buffered={:.1} paused={} buffering={} hwdec={} transcoding={:?} audio={:?} sub={:?} vol={} tracks={} next={:?}",
             self.item.name,
+            self.speed,
+            self.subtitle_delay,
+            self.segments.len(),
+            self.sheet.as_ref().map(|(n, texture)| (n, texture.is_some())),
             self.phase,
             self.position,
             self.duration,
@@ -153,6 +198,10 @@ impl Player {
             self.tracks.len(),
             self.next.as_ref().map(|n| &n.name),
         )
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.speed
     }
 
     pub fn is_playing(&self) -> bool {
@@ -181,12 +230,23 @@ impl Player {
         self.request_stream(net);
     }
 
-    pub fn on_stream(&mut self, request: u64, result: Res<Stream>, mpv: &Mpv, header: &str) {
+    pub fn on_stream(
+        &mut self,
+        request: u64,
+        result: Res<Stream>,
+        mpv: &Mpv,
+        net: &Net,
+        config: &Config,
+        header: &str,
+    ) {
         if request != self.request {
             return;
         }
         let opened = result.map_err(|e| e.to_string()).and_then(|stream| {
             mpv.set("volume", &format!("{:.0}", self.volume))?;
+            mpv.set("speed", &self.speed.to_string())?;
+            mpv.set("sub-delay", &format!("{:.2}", self.subtitle_delay))?;
+            mpv.set("sub-scale", &config.subtitle_scale.to_string())?;
             if stream.transcoding {
                 mpv.load_hls(&stream.url, self.position)?;
             } else {
@@ -200,9 +260,37 @@ impl Player {
                 self.subtitle = stream.subtitle_index;
                 self.tracks.clear();
                 self.tracks_pending = true;
+                report::video("transcoding", if stream.transcoding { "yes" } else { "no" }.into());
+                if self.previews.is_none() {
+                    net.previews(self.item.id.clone(), stream.media_source_id.clone());
+                }
                 self.stream = Some(stream);
             }
-            Err(e) => self.phase = Phase::Failed(e),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn fail(&mut self, message: String) {
+        report::problem(&message);
+        self.phase = Phase::Failed(message);
+    }
+
+    pub fn on_segments(&mut self, item: &str, segments: Vec<Segment>) {
+        if item == self.item.id {
+            self.segments = segments;
+        }
+    }
+
+    pub fn on_previews(&mut self, item: &str, previews: Option<Previews>) {
+        if item == self.item.id {
+            self.previews = previews;
+        }
+    }
+
+    pub fn on_sheet(&mut self, item: &str, sheet: u32, texture: Option<egui::TextureHandle>) {
+        if item == self.item.id {
+            self.sheet_loading = false;
+            self.sheet = Some((sheet, texture));
         }
     }
 
@@ -246,6 +334,8 @@ impl Player {
     pub fn logic(&mut self, ctx: &egui::Context, mpv: &Mpv, net: &Net, config: &Config) -> Outcome {
         while let Some(event) = mpv.poll() {
             match event {
+                Event::Property("mpv-version", Value::Text(v)) => report::version("mpv", v),
+                Event::Property("ffmpeg-version", Value::Text(v)) => report::version("FFmpeg", v),
                 // Leftovers from the previous file.
                 _ if self.stream.is_none() => {}
                 Event::FileLoaded => {
@@ -263,7 +353,7 @@ impl Player {
                 Event::EndOfFile => {
                     // A dropped connection also looks like the end of the file.
                     if self.duration > 0.0 && self.position < self.duration - 15.0 {
-                        self.phase = Phase::Failed("The connection to the server was lost.".into());
+                        self.fail("The connection to the server was lost.".into());
                         continue;
                     }
                     self.position = self.position.max(self.duration);
@@ -273,20 +363,23 @@ impl Player {
                     };
                 }
                 Event::Failed(reason) => {
-                    self.phase = Phase::Failed(format!("This video can't be played ({reason})."));
+                    self.fail(format!("This video can't be played ({reason})."));
                 }
                 Event::SubtitleAdded(true) => self.notice = None,
                 Event::SubtitleAdded(false) => {
                     // Replacing the file also cancels this, which isn't a failure.
                     if self.notice.take().is_some() {
                         self.subtitle = None;
-                        let text = "The subtitles couldn't be loaded. Try selecting them again.";
-                        self.notice = Some((text, Some(Instant::now() + NOTICE_TIME)));
+                        self.notify("The subtitles couldn't be loaded. Try selecting them again.");
                     }
                 }
                 Event::Shutdown => return Outcome::Close,
                 Event::Property(name, value) => self.on_property(name, value, mpv),
             }
+        }
+
+        if self.sheet.is_some() && self.sheet_used.elapsed() > SHEET_TIME {
+            self.sheet = None;
         }
 
         if self.reported && self.phase == Phase::Playing {
@@ -321,7 +414,24 @@ impl Player {
                 self.tracks = parse_tracks(&json);
                 self.apply_tracks(mpv);
             }
-            ("hwdec-current", Value::Text(v)) => self.hwdec = v,
+            ("hwdec-current", Value::Text(v)) => {
+                report::video("hardware decoding", v.clone());
+                self.hwdec = v;
+            }
+            ("video-params", Value::Text(json)) => {
+                let params: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+                let get = |key: &str| params[key].as_str().map_or_else(|| params[key].to_string(), Into::into);
+                let size = format!("{}x{}", get("w"), get("h"));
+                let format = [get("pixelformat"), get("hw-pixelformat"), get("colormatrix"), get("gamma")].join(" ");
+                report::video("size", size);
+                report::video("format", format.replace("null", "-"));
+            }
+            ("video-codec", Value::Text(v)) => report::video("video codec", v),
+            ("container-fps", Value::Text(v)) => report::video("frames per second", v),
+            ("frame-drop-count", Value::Text(v)) => report::video("frames dropped late", v),
+            ("decoder-frame-drop-count", Value::Text(v)) => report::video("frames not decoded", v),
+            ("audio-codec-name", Value::Text(v)) => report::video("audio codec", v),
+            ("current-ao", Value::Text(v)) => report::video("audio output", v),
             _ => {}
         }
     }
@@ -376,7 +486,7 @@ impl Player {
                 let started = mpv.add_subtitle(url, title).is_ok();
                 // The server may have to extract them from the video first,
                 // which can take a while.
-                self.notice = started.then_some(("Loading subtitles…", None));
+                self.notice = started.then(|| ("Loading subtitles…".into(), None));
                 started
             }
         }
@@ -414,6 +524,90 @@ impl Player {
             self.position = target;
             self.buffering = true;
             self.report_now = true;
+        }
+    }
+
+    fn notify(&mut self, text: impl Into<String>) {
+        self.notice = Some((text.into(), Some(Instant::now() + NOTICE_TIME)));
+    }
+
+    fn set_speed(&mut self, speed: f64, mpv: &Mpv) {
+        if mpv.set("speed", &speed.to_string()).is_ok() {
+            self.speed = speed;
+        }
+    }
+
+    /// Goes to the next speed up or down.
+    fn step_speed(&mut self, up: bool, mpv: &Mpv) {
+        let next = if up {
+            SPEEDS.into_iter().find(|s| *s > self.speed)
+        } else {
+            SPEEDS.into_iter().rev().find(|s| *s < self.speed)
+        };
+        if let Some(speed) = next {
+            self.set_speed(speed, mpv);
+        }
+        self.notice = Some((format!("Speed {}x", self.speed), Some(Instant::now() + SHORT_NOTICE_TIME)));
+    }
+
+    /// Positive delays show subtitles later.
+    fn set_subtitle_delay(&mut self, seconds: f64, mpv: &Mpv) {
+        // Rounded, so that steps add up to exactly zero.
+        let delay = (seconds.clamp(-MAX_DELAY, MAX_DELAY) * 10.0).round() / 10.0;
+        if mpv.set("sub-delay", &format!("{delay:.1}")).is_ok() {
+            self.subtitle_delay = delay;
+        }
+    }
+
+    /// What's being played, if it can be skipped.
+    fn segment(&self) -> Option<Segment> {
+        let inside = |s: &&Segment| (s.start..s.end - 1.0).contains(&self.position);
+        self.segments.iter().find(inside).copied().filter(|_| self.phase == Phase::Playing)
+    }
+
+    /// Whether nothing but these credits is left.
+    fn is_ending(&self, segment: Segment) -> bool {
+        segment.kind == SegmentKind::Credits && self.duration > 0.0 && segment.end >= self.duration - END_MARGIN
+    }
+
+    fn skip(&mut self, mpv: &Mpv, outcome: &mut Outcome) {
+        let Some(segment) = self.segment() else { return };
+        if self.is_ending(segment) {
+            // Counts as watched to the end.
+            self.position = self.duration;
+            *outcome = self.next.take().map_or(Outcome::Close, |next| Outcome::Play(Box::new(next)));
+        } else {
+            self.seek_to(segment.end, mpv);
+        }
+    }
+
+    fn skip_button(&mut self, ui: &mut Ui, screen: Rect, controls: bool, mpv: &Mpv, outcome: &mut Outcome) {
+        let Some(segment) = self.segment() else {
+            self.in_segment = None;
+            return;
+        };
+        let since = match self.in_segment {
+            Some((start, since)) if start == segment.start => since,
+            _ => self.in_segment.insert((segment.start, Instant::now())).1,
+        };
+        if since.elapsed() > SKIP_TIME && !controls {
+            return;
+        }
+        let label = match segment.kind {
+            SegmentKind::Credits if self.is_ending(segment) && self.next.is_some() => "Next episode",
+            SegmentKind::Credits => "Skip credits",
+            SegmentKind::Intro => "Skip intro",
+            SegmentKind::Recap => "Skip recap",
+            SegmentKind::Commercial => "Skip ad",
+            SegmentKind::Preview => "Skip preview",
+        };
+        let size = vec2(150.0, 42.0);
+        let rect = Rect::from_min_size(screen.max - vec2(26.0, 104.0) - size, size);
+        let text = RichText::new(label).size(16.0).color(theme::ON_DARK);
+        let button = egui::Button::new(text).fill(Color32::from_black_alpha(200));
+        let button = button.stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(90)));
+        if ui.put(rect, button).clicked() {
+            self.skip(mpv, outcome);
         }
     }
 
@@ -491,6 +685,7 @@ impl Player {
         if visible && !self.paused {
             ctx.request_repaint_after(CONTROLS_TIMEOUT.saturating_sub(idle));
         }
+        self.looking_ahead = false;
         if opacity > 0.0 {
             ui.scope_builder(UiBuilder::new().max_rect(screen), |ui| {
                 ui.set_opacity(opacity);
@@ -499,11 +694,15 @@ impl Player {
         } else {
             ctx.set_cursor_icon(CursorIcon::None);
         }
+        // The preview pictures need the same place.
+        if !self.looking_ahead {
+            self.skip_button(ui, screen, visible, mpv, &mut outcome);
+        }
         outcome
     }
 
     fn show_notice(&mut self, ui: &Ui, screen: Rect) {
-        let Some((text, until)) = self.notice else { return };
+        let Some((text, until)) = self.notice.clone() else { return };
         if let Some(until) = until {
             let Some(left) = until.checked_duration_since(Instant::now()) else {
                 self.notice = None;
@@ -511,7 +710,7 @@ impl Player {
             };
             ui.ctx().request_repaint_after(left);
         }
-        let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::font(15.0), theme::ON_DARK);
+        let galley = ui.painter().layout_no_wrap(text, theme::font(15.0), theme::ON_DARK);
         let center = pos2(screen.center().x, screen.top() + 84.0);
         let pill = Rect::from_center_size(center, galley.size() + vec2(28.0, 16.0));
         ui.painter().rect_filled(pill, theme::RADIUS, Color32::from_black_alpha(200));
@@ -547,6 +746,21 @@ impl Player {
         for (key, step) in [(Key::ArrowUp, 5.0), (Key::ArrowDown, -5.0)] {
             if pressed(key) {
                 self.set_volume(self.volume + step, mpv, config);
+            }
+        }
+        if pressed(Key::S) {
+            self.skip(mpv, outcome);
+        }
+        for (key, up) in [(Key::OpenBracket, false), (Key::CloseBracket, true)] {
+            if pressed(key) {
+                self.step_speed(up, mpv);
+            }
+        }
+        for (key, step) in [(Key::Z, -DELAY_STEP), (Key::X, DELAY_STEP)] {
+            if pressed(key) {
+                self.set_subtitle_delay(self.subtitle_delay + step, mpv);
+                let text = format!("Subtitle delay {}", delay_text(self.subtitle_delay));
+                self.notice = Some((text, Some(Instant::now() + SHORT_NOTICE_TIME)));
             }
         }
         if pressed(Key::N)
@@ -625,7 +839,7 @@ impl Player {
             pos2(screen.left() + 26.0, screen.bottom() - 88.0),
             pos2(screen.right() - 26.0, screen.bottom() - 64.0),
         );
-        self.seek_bar(ui, track, mpv);
+        self.seek_bar(ui, track, mpv, net);
 
         // Buttons
         let row = Rect::from_min_max(pos2(screen.left() + 16.0, screen.bottom() - 60.0), screen.max - vec2(16.0, 12.0));
@@ -681,7 +895,32 @@ impl Player {
         response.on_hover_cursor(CursorIcon::PointingHand);
     }
 
-    fn seek_bar(&mut self, ui: &mut Ui, rect: Rect, mpv: &Mpv) {
+    /// The picture for this time, as its texture and the part of it to show. Asks
+    /// for the sheet it's on if that isn't there yet.
+    fn preview(&mut self, seconds: f64, net: &Net) -> Option<(egui::TextureId, Rect, egui::Vec2)> {
+        let previews = self.previews.as_ref()?;
+        self.sheet_used = Instant::now();
+        let (sheet, column, row) = previews.locate(seconds);
+        match &self.sheet {
+            Some((loaded, texture)) if *loaded == sheet => {
+                let texture = texture.as_ref()?;
+                let size = vec2(previews.width as f32, previews.height as f32);
+                // The last sheet may have fewer rows.
+                let scale = texture.resolution_vec2();
+                let min = vec2(column as f32, row as f32) * size / scale;
+                let uv = Rect::from_min_size(min.to_pos2(), size / scale);
+                Some((texture.id(), uv, size))
+            }
+            _ => {
+                if !std::mem::replace(&mut self.sheet_loading, true) {
+                    net.preview_sheet(self.item.id.clone(), previews.clone(), sheet);
+                }
+                None
+            }
+        }
+    }
+
+    fn seek_bar(&mut self, ui: &mut Ui, rect: Rect, mpv: &Mpv, net: &Net) {
         let response = ui.interact(rect, ui.scope_id().with("seek"), Sense::click_and_drag());
         response.widget_info(|| egui::WidgetInfo::slider(true, self.position, "Position"));
         if self.duration <= 0.0 {
@@ -701,8 +940,20 @@ impl Player {
         let buffered = (self.buffered / self.duration) as f32;
         slider(ui, rect, fraction, Some(buffered), response.hovered() || self.dragging.is_some());
 
-        if let Some(pos) = response.hover_pos().or(response.interact_pointer_pos()) {
-            let text = ui::clock(f64::from(fraction_at(pos.x)) * self.duration);
+        let pointer = response.hover_pos().or(response.interact_pointer_pos());
+        self.looking_ahead = pointer.is_some();
+        if let Some(pos) = pointer {
+            let seconds = f64::from(fraction_at(pos.x)) * self.duration;
+            if let Some((texture, uv, size)) = self.preview(seconds, net) {
+                let size = size * (PREVIEW_WIDTH / size.x);
+                let half = size.x / 2.0;
+                let center = pos.x.clamp(rect.left() + half, (rect.right() - half).max(rect.left() + half));
+                let picture = Rect::from_min_size(pos2(center - half, rect.top() - 30.0 - size.y), size);
+                let painter = ui.painter();
+                painter.rect_filled(picture.expand(2.0), 7, Color32::from_black_alpha(210));
+                painter.add(egui::epaint::RectShape::filled(picture, 6, Color32::WHITE).with_texture(texture, uv));
+            }
+            let text = ui::clock(seconds);
             let galley = ui.painter().layout_no_wrap(text, theme::font(13.0), theme::ON_DARK);
             let half = galley.size().x / 2.0 + 8.0;
             let center = pos2(pos.x.clamp(rect.left() + half, rect.right() - half), rect.top() - 12.0);
@@ -715,16 +966,7 @@ impl Player {
     fn menus(&mut self, ui: &mut Ui, mpv: &Mpv, net: &Net, config: &mut Config) {
         let title =
             |stream: &MediaStream| stream.display_title.clone().unwrap_or_else(|| format!("Track {}", stream.index));
-        let current = config.max_bitrate;
-        menu(ui, Icon::Settings, "Quality", |ui| {
-            for (bitrate, label) in BITRATES {
-                if ui.selectable_label(bitrate == current, label).clicked() && bitrate != current {
-                    config.max_bitrate = bitrate;
-                    self.options.max_bitrate = bitrate;
-                    self.restart(net, mpv);
-                }
-            }
-        });
+        self.settings_menu(ui, mpv, net, config);
 
         let audio: Vec<_> = self.streams("Audio").map(|s| (s.index, title(s))).collect();
         if audio.len() > 1 {
@@ -752,6 +994,69 @@ impl Player {
             });
         }
     }
+}
+
+impl Player {
+    /// Stays open while trying things out.
+    fn settings_menu(&mut self, ui: &mut Ui, mpv: &Mpv, net: &Net, config: &mut Config) {
+        let button = icon_button(ui, Icon::Settings, 21.0, "Playback settings");
+        let popup = Popup::menu(&button).align(egui::RectAlign::TOP_END).gap(8.0);
+        popup.close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_width(250.0);
+            let current = config.max_bitrate;
+            let label = BITRATES.iter().find(|b| b.0 == current).map_or("Custom", |b| b.1);
+            ui.menu_button(format!("Quality: {label}"), |ui| {
+                for (bitrate, label) in BITRATES {
+                    if ui.selectable_label(bitrate == current, label).clicked() && bitrate != current {
+                        config.max_bitrate = bitrate;
+                        self.options.max_bitrate = bitrate;
+                        self.restart(net, mpv);
+                    }
+                }
+            });
+            ui.menu_button(format!("Speed: {}x", self.speed), |ui| {
+                for speed in SPEEDS {
+                    if ui.selectable_label(speed == self.speed, format!("{speed}x")).clicked() {
+                        self.set_speed(speed, mpv);
+                    }
+                }
+            });
+            ui.separator();
+            let scale = config.subtitle_scale;
+            let label = SUBTITLE_SIZES.iter().find(|s| s.0 == scale).map_or("Custom", |s| s.1);
+            ui.menu_button(format!("Subtitle size: {label}"), |ui| {
+                for (size, label) in SUBTITLE_SIZES {
+                    if ui.selectable_label(size == scale, label).clicked()
+                        && mpv.set("sub-scale", &size.to_string()).is_ok()
+                    {
+                        config.subtitle_scale = size;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(ui.spacing().button_padding.x);
+                ui.label("Subtitle delay").on_hover_text("Higher if they show too early, lower if too late");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().button_padding.x = 9.0;
+                    if ui.button("+").clicked() {
+                        self.set_subtitle_delay(self.subtitle_delay + DELAY_STEP, mpv);
+                    }
+                    let value = egui::Button::new(delay_text(self.subtitle_delay)).frame(false);
+                    if ui.add_sized([62.0, 34.0], value).on_hover_text("Click to reset").clicked() {
+                        self.set_subtitle_delay(0.0, mpv);
+                    }
+                    if ui.button("−").clicked() {
+                        self.set_subtitle_delay(self.subtitle_delay - DELAY_STEP, mpv);
+                    }
+                });
+            });
+        });
+    }
+}
+
+fn delay_text(seconds: f64) -> String {
+    if seconds == 0.0 { "0 s".into() } else { format!("{seconds:+.1} s") }
 }
 
 fn menu(ui: &mut Ui, icon: Icon, label: &str, content: impl FnOnce(&mut Ui)) {

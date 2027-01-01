@@ -41,6 +41,9 @@ pub struct TopBar<'a> {
     pub bitrate: u64,
     pub autoplay: bool,
     pub theme: &'a str,
+    /// A newer version.
+    pub update: Option<&'a str>,
+    pub check_updates: bool,
 }
 
 pub fn top_bar(ui: &mut egui::Ui, bar: &TopBar<'_>, search: &mut String, actions: &mut Vec<Action>) {
@@ -61,6 +64,9 @@ pub fn top_bar(ui: &mut egui::Ui, bar: &TopBar<'_>, search: &mut String, actions
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 account_menu(ui, bar, actions);
+                if let Some(version) = bar.update {
+                    update_menu(ui, version, actions);
+                }
                 let width = (ui.available_width() * 0.4).clamp(120.0, 260.0);
                 let response = ui.add(
                     TextEdit::singleline(search)
@@ -135,6 +141,19 @@ fn account_menu(ui: &mut egui::Ui, bar: &TopBar<'_>, actions: &mut Vec<Action>) 
         if checkbox.on_hover_cursor(CursorIcon::PointingHand).changed() {
             actions.push(Action::ToggleAutoplay);
         }
+        let mut check = bar.check_updates;
+        let checkbox = ui.checkbox(&mut check, "Tell me about new versions");
+        let hint = "Asks GitHub once a day. Nothing about you or your server is sent.";
+        if checkbox.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).changed() {
+            actions.push(Action::ToggleUpdates);
+        }
+        ui.separator();
+        let hint = "Saves a text file about memory use, video and problems, to send to whoever helps you. \
+                    It has no titles, names or addresses, and is never sent by itself.";
+        if ui.button("Save report").on_hover_text(hint).clicked() {
+            actions.push(Action::SaveReport);
+            ui.close();
+        }
         if ui.button("Refresh").clicked() {
             actions.push(Action::Refresh);
             ui.close();
@@ -142,6 +161,23 @@ fn account_menu(ui: &mut egui::Ui, bar: &TopBar<'_>, actions: &mut Vec<Action>) 
         if ui.button("Sign out").clicked() {
             actions.push(Action::SignOut);
             ui.close();
+        }
+    });
+}
+
+fn update_menu(ui: &mut egui::Ui, version: &str, actions: &mut Vec<Action>) {
+    let c = theme::get();
+    let button = ui.add(Button::new(RichText::new("Update").color(c.on_accent)).fill(c.accent));
+    egui::Popup::menu(&button).align(egui::RectAlign::BOTTOM_END).gap(4.0).show(|ui| {
+        ui.set_min_width(220.0);
+        ui.label(format!("Jellyrust {version} is out"));
+        ui.label(RichText::new(concat!("You have ", env!("CARGO_PKG_VERSION"))).small().color(c.muted));
+        ui.separator();
+        if ui.button("See what's new and get it").clicked() {
+            actions.push(Action::ShowUpdate);
+        }
+        if ui.button("Skip this version").clicked() {
+            actions.push(Action::SkipUpdate);
         }
     });
 }

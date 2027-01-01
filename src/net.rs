@@ -1,13 +1,21 @@
 //! Runs API calls off the UI thread and delivers results as messages.
 
-use crate::api::{Api, ApiError, Item, Page, PlayOptions, Progress, ReportKind, Sort, Stream, UserData};
+use crate::api::{
+    self, Api, ApiError, Item, Page, PlayOptions, Previews, Progress, QuickConnect, ReportKind, Segment, Sort, Stream,
+    UserData,
+};
 use crate::config::Session;
 use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 const WORKERS: usize = 4;
+/// For messages that have nothing to do with an account.
+const ANY_ACCOUNT: u64 = u64::MAX;
+/// How often to ask whether a Quick Connect code has been entered.
+const QUICK_CONNECT_INTERVAL: Duration = Duration::from_secs(2);
 
 pub type Res<T> = Result<T, ApiError>;
 
@@ -15,6 +23,8 @@ pub type Res<T> = Result<T, ApiError>;
 /// replies can be matched up or ignored.
 pub enum Msg {
     Login(Res<(Arc<Api>, Session)>),
+    /// The code to show for Quick Connect.
+    QuickCode(String),
     Views(Res<Vec<Item>>),
     Resume(Res<Vec<Item>>),
     NextUp(Res<Vec<Item>>),
@@ -36,6 +46,12 @@ pub enum Msg {
         result: Res<Stream>,
     },
     Adjacent(String, Res<Box<(Option<Item>, Option<Item>)>>),
+    Segments(String, Res<Vec<Segment>>),
+    Previews(String, Res<Option<Previews>>),
+    /// A sheet of preview pictures, by item and number.
+    Sheet(String, u32, Option<egui::TextureHandle>),
+    /// A newer version, if there is one.
+    Update(Res<Option<String>>),
     /// The server has recorded where playback stopped.
     PlaybackSaved,
 }
@@ -101,7 +117,7 @@ impl Net {
     /// The next result for the current account.
     pub fn poll(&self) -> Option<Msg> {
         while let Ok((generation, msg)) = self.inbox.try_recv() {
-            if generation == self.generation {
+            if generation == self.generation || generation == ANY_ACCOUNT {
                 return Some(msg);
             }
         }
@@ -128,6 +144,62 @@ impl Net {
             let result = Api::login(&server, &user, &password, &device_id);
             Msg::Login(result.map(|(api, session)| (Arc::new(api), session)))
         });
+    }
+
+    /// Gets a code, then waits until it has been entered on another device or
+    /// `cancelled` is set.
+    pub fn quick_connect(&self, server: String, device_id: String, cancelled: Arc<AtomicBool>) {
+        let (messages, ctx, generation) = (self.messages.clone(), self.ctx.clone(), self.generation);
+        let send = move |msg| {
+            let _ = messages.send((generation, msg));
+            ctx.request_repaint();
+        };
+        let wait = move || {
+            let result = Self::wait_for_approval(&server, &device_id, &cancelled, &send);
+            if cancelled.load(Ordering::Relaxed) {
+                // Nobody is going to use it.
+                if let Ok(Some((api, _))) = result {
+                    let _ = api.logout();
+                }
+                return;
+            }
+            match result {
+                Ok(Some((api, session))) => send(Msg::Login(Ok((Arc::new(api), session)))),
+                Ok(None) => {}
+                Err(e) => send(Msg::Login(Err(e))),
+            }
+        };
+        // A thread of its own, because it may wait for minutes.
+        let _ = std::thread::Builder::new().name("quick-connect".into()).spawn(wait);
+    }
+
+    fn wait_for_approval(
+        server: &str,
+        device_id: &str,
+        cancelled: &AtomicBool,
+        send: &impl Fn(Msg),
+    ) -> Res<Option<(Api, Session)>> {
+        let request = QuickConnect::start(server, device_id)?;
+        if !cancelled.load(Ordering::Relaxed) {
+            send(Msg::QuickCode(request.code.clone()));
+        }
+        loop {
+            std::thread::sleep(QUICK_CONNECT_INTERVAL);
+            if cancelled.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            if request.is_approved()? {
+                return request.finish().map(Some);
+            }
+        }
+    }
+
+    pub fn check_for_update(&self) {
+        let (messages, ctx) = (self.messages.clone(), self.ctx.clone());
+        let _ = self.jobs.send(Box::new(move || {
+            let _ = messages.send((ANY_ACCOUNT, Msg::Update(api::newer_version())));
+            ctx.request_repaint();
+        }));
     }
 
     /// Revokes the token on the server. Best effort.
@@ -221,6 +293,32 @@ impl Net {
         self.run(move |api| {
             let result = api.adjacent(&series, &episode);
             Msg::Adjacent(episode, result.map(Box::new))
+        });
+    }
+
+    pub fn segments(&self, item: String) {
+        self.run(move |api| {
+            let result = api.segments(&item);
+            Msg::Segments(item, result)
+        });
+    }
+
+    pub fn previews(&self, item: String, source: String) {
+        self.run(move |api| {
+            let result = api.previews(&item, &source);
+            Msg::Previews(item, result)
+        });
+    }
+
+    pub fn preview_sheet(&self, item: String, previews: Previews, sheet: u32) {
+        let ctx = self.ctx.clone();
+        self.run(move |api| {
+            let bytes = api.preview_sheet(&item, &previews, sheet).ok();
+            let texture = bytes
+                .as_deref()
+                .and_then(crate::images::decode)
+                .map(|image| ctx.load_texture(format!("previews-{sheet}"), image, egui::TextureOptions::LINEAR));
+            Msg::Sheet(item, sheet, texture)
         });
     }
 

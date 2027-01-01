@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.3.0
+
+### New
+
+* **Skip intro, recap and credits.** A button shows up when one starts, or press `S`. At the
+  credits it goes to the next episode, if there is one. The server has to know where they
+  are, which takes a plugin such as Intro Skipper.
+* **Preview pictures** when you point at the seek bar, if the server has made them. In
+  Jellyfin that's called trickplay, and it's off until you turn it on for a library.
+* **Playback settings:** the gear in the player now also has speed, subtitle size and subtitle
+  delay. Speed is on `[` and `]` too, and subtitle delay on `Z` and `X`.
+* **Quick Connect:** sign in by entering a code on a device that's already signed in, instead
+  of typing your password.
+* **A notice when there's a new version.** Jellyrust asks GitHub once a day, without sending
+  anything about you. To turn it off, uncheck "Tell me about new versions" in the settings menu.
+* **Save report**, in the settings menu, for when something is wrong. It writes a text file to
+  your downloads folder with memory and processor use, how video is decoded, recent problems
+  and the last crash. Addresses, user names, titles and sign-in tokens are left out, and
+  Jellyrust never sends it: you decide whether to share it.
+
+### Help wanted
+
+* Jellyrust seems to use more memory on Windows than on Linux. If you use Windows, please watch
+  something for a few minutes, choose **Save report** while it's fresh, and attach the file to
+  [an issue](https://github.com/duckaleuze/jellyrust/issues). That's what the next versions
+  will be based on.
+
 ## 0.2.0
 
 ### New

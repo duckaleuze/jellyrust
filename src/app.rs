@@ -6,12 +6,14 @@ use crate::images::{self, Images};
 use crate::mpv::{GetProcAddress, Mpv, NativeDisplay, Wake};
 use crate::net::{Msg, Net, Res};
 use crate::player::{Outcome, Player};
+use crate::report::{self, Activity};
 use crate::{memory, theme, ui};
 use eframe::egui::{self, Key, Modifiers, ViewportCommand};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const PAGE_SIZE: usize = 100;
 const MAX_HISTORY: usize = 50;
@@ -26,6 +28,8 @@ const MAX_PAGES: usize = 8;
 /// video frame instead of causing a repaint of their own.
 const EVENT_DELAY: Duration = Duration::from_millis(60);
 const HOME_MAX_AGE: Duration = Duration::from_secs(300);
+const UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 3600);
+const RELEASE_PAGE: &str = "https://github.com/duckaleuze/jellyrust/releases/latest";
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Route {
@@ -58,6 +62,12 @@ pub enum Action {
     SetBitrate(u64),
     ToggleAutoplay,
     SetTheme(&'static str),
+    QuickConnect,
+    CancelQuickConnect,
+    ToggleUpdates,
+    ShowUpdate,
+    SkipUpdate,
+    SaveReport,
 }
 
 /// A library or collection, loaded one page at a time as it's scrolled.
@@ -136,6 +146,20 @@ pub struct LoginForm {
     pub password: String,
     pub error: Option<String>,
     pub busy: bool,
+    pub quick: Option<QuickConnect>,
+}
+
+/// Waiting for a code to be entered on another device.
+pub struct QuickConnect {
+    /// `None` until the server has sent it.
+    pub code: Option<String>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for QuickConnect {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
 }
 
 pub struct App {
@@ -156,6 +180,7 @@ pub struct App {
     mpv: Option<Mpv>,
     mpv_used: Instant,
     trim_at: Option<Instant>,
+    had_video: bool,
     get_proc_address: Option<GetProcAddress>,
     display: NativeDisplay,
     idle: Option<crate::idle::IdleInhibitor>,
@@ -172,6 +197,12 @@ impl App {
             }
             _ => NativeDisplay::Unknown,
         };
+        if let Some(gl) = &cc.gl {
+            use eframe::glow::{self, HasContext as _};
+            // SAFETY: The context is current, and these names are valid.
+            let text = unsafe { [glow::RENDERER, glow::VERSION].map(|name| gl.get_parameter_string(name)) };
+            report::set_graphics(text.join(", OpenGL "));
+        }
         let config = Config::load();
         theme::apply(&cc.egui_ctx, &config.theme);
         let mut app = Self {
@@ -189,6 +220,7 @@ impl App {
             mpv: None,
             mpv_used: Instant::now(),
             trim_at: None,
+            had_video: false,
             get_proc_address: cc.get_proc_address.clone(),
             display,
             idle: crate::idle::IdleInhibitor::new(cc),
@@ -202,7 +234,36 @@ impl App {
                 Err(e) => app.login.error = Some(e.to_string()),
             }
         }
+        app.check_for_update();
         app
+    }
+
+    /// At most once a day, and only if the user lets us.
+    fn check_for_update(&self) {
+        let last = SystemTime::UNIX_EPOCH + Duration::from_secs(self.config.updates_checked);
+        // An error means that it's in the future, after the clock was changed.
+        let is_due = last.elapsed().map_or(true, |age| age > UPDATE_INTERVAL);
+        if self.config.check_updates && is_due {
+            self.net.check_for_update();
+        }
+    }
+
+    fn save_report(&mut self) {
+        let config = &self.config;
+        let settings = format!(
+            "theme {}, quality {}, next episode automatically: {}, subtitle size {}",
+            theme::find(&config.theme).name,
+            ui::BITRATES.iter().find(|b| b.0 == config.max_bitrate).map_or("custom", |b| b.1),
+            config.autoplay_next,
+            config.subtitle_scale
+        );
+        match report::save(&settings) {
+            Ok(path) => {
+                show_file(&path);
+                self.show_toast(format!("Report saved to {}", path.display()));
+            }
+            Err(e) => self.show_toast(format!("Couldn't save the report: {e}")),
+        }
     }
 
     fn save_config(&mut self) {
@@ -216,6 +277,12 @@ impl App {
     }
 
     fn connect(&mut self, api: Arc<Api>) {
+        report::hide(&api.base);
+        report::hide(api.base.split("://").nth(1).unwrap_or_default());
+        report::hide(api.host());
+        if let Some(session) = &self.config.session {
+            report::hide(&session.user_name);
+        }
         self.net.set_api(Some(Arc::clone(&api)));
         self.images.set_api(Some(api));
         self.store = Store::default();
@@ -259,6 +326,7 @@ impl App {
                 None
             }
             Err(ApiError::Other(message)) => {
+                report::problem(&message);
                 self.store.error = Some(message);
                 None
             }
@@ -275,8 +343,38 @@ impl App {
                 self.connect(api);
             }
             Msg::Login(Err(e)) => {
+                report::problem(&format!("Sign-in: {e}"));
                 self.login.busy = false;
+                self.login.quick = None;
                 self.login.error = Some(e.to_string());
+            }
+            Msg::QuickCode(code) => {
+                if let Some(quick) = &mut self.login.quick {
+                    quick.code = Some(code);
+                }
+            }
+            Msg::Update(Ok(found)) => {
+                self.config.latest_version = found.unwrap_or_default();
+                let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+                self.config.updates_checked = now.map_or(0, |d| d.as_secs());
+                self.save_config();
+            }
+            // It will be checked again the next time.
+            Msg::Update(Err(e)) => report::problem(&format!("Checking for updates: {e}")),
+            Msg::Segments(item, result) => {
+                if let (Some(player), Ok(segments)) = (&mut self.player, result) {
+                    player.on_segments(&item, segments);
+                }
+            }
+            Msg::Previews(item, result) => {
+                if let (Some(player), Ok(previews)) = (&mut self.player, result) {
+                    player.on_previews(&item, previews);
+                }
+            }
+            Msg::Sheet(item, sheet, texture) => {
+                if let Some(player) = &mut self.player {
+                    player.on_sheet(&item, sheet, texture);
+                }
             }
             Msg::Views(result) => {
                 if let Some(views) = self.accept(result) {
@@ -364,7 +462,7 @@ impl App {
                 }
                 result => {
                     if let (Some(player), Some(mpv), Some(api)) = (&mut self.player, &self.mpv, self.net.api()) {
-                        player.on_stream(request, result, mpv, &api.media_auth_header());
+                        player.on_stream(request, result, mpv, &self.net, &self.config, &api.media_auth_header());
                     }
                 }
             },
@@ -488,6 +586,7 @@ impl App {
     fn play(&mut self, item: Item, from_start: bool, ctx: &egui::Context) {
         if self.mpv.is_none() {
             let Some(loader) = self.get_proc_address.clone() else {
+                report::problem("Playback needs OpenGL");
                 return self.show_toast("Playback needs OpenGL, which isn't available.".into());
             };
             let wake = ctx.clone();
@@ -498,15 +597,24 @@ impl App {
                 Wake::Events => wake.request_repaint_after(EVENT_DELAY),
             }) {
                 Ok(mpv) => self.mpv = Some(mpv),
-                Err(e) => return self.show_toast(format!("Couldn't start the video player: {e}")),
+                Err(e) => {
+                    report::problem(&format!("Starting mpv: {e}"));
+                    return self.show_toast(format!("Couldn't start the video player: {e}"));
+                }
             }
         }
+        // The speed carries over to the next episode.
+        let speed = self.player.as_ref().map_or(1.0, Player::speed);
         if let Some(old) = &mut self.player {
             old.stop(&self.net);
         }
+        report::new_video();
+        report::hide(&item.name);
+        report::hide(item.series_name.as_deref().unwrap_or_default());
+        self.had_video = true;
         let title = format!("{} – Jellyrust", item.name);
         ctx.send_viewport_cmd(ViewportCommand::Title(title));
-        self.player = Some(Player::new(item, from_start, &self.net, &self.config));
+        self.player = Some(Player::new(item, from_start, speed, &self.net, &self.config));
         self.images.shrink();
     }
 
@@ -597,6 +705,24 @@ impl App {
                     self.config.device_id.clone(),
                 );
             }
+            Action::QuickConnect => {
+                let cancelled = Arc::new(AtomicBool::new(false));
+                self.login.error = None;
+                self.login.quick = Some(QuickConnect { code: None, cancelled: Arc::clone(&cancelled) });
+                self.net.quick_connect(self.login.server.clone(), self.config.device_id.clone(), cancelled);
+            }
+            Action::CancelQuickConnect => self.login.quick = None,
+            Action::ToggleUpdates => {
+                self.config.check_updates = !self.config.check_updates;
+                self.save_config();
+                self.check_for_update();
+            }
+            Action::ShowUpdate => open_release_page(),
+            Action::SkipUpdate => {
+                self.config.skipped_version.clone_from(&self.config.latest_version);
+                self.save_config();
+            }
+            Action::SaveReport => self.save_report(),
             Action::SignOut => {
                 self.net.logout();
                 self.sign_out(None);
@@ -648,6 +774,8 @@ impl App {
                 bitrate: self.config.max_bitrate,
                 autoplay: self.config.autoplay_next,
                 theme: &self.config.theme,
+                update: self.config.update(),
+                check_updates: self.config.check_updates,
             },
             &mut self.search,
             actions,
@@ -716,6 +844,13 @@ impl eframe::App for App {
             _ => Outcome::Continue,
         };
         self.finish(outcome, ctx);
+        report::set_activity(match &self.player {
+            Some(player) if player.is_playing() => Activity::Playing,
+            Some(_) => Activity::Paused,
+            None if self.mpv.is_some() => Activity::JustWatched,
+            None if self.had_video => Activity::AfterVideo,
+            None => Activity::Browsing,
+        });
         if let Some(idle) = &mut self.idle {
             idle.set(self.player.as_ref().is_some_and(Player::is_playing));
         }
@@ -805,6 +940,41 @@ impl App {
             }
             Outcome::Play(item) => self.play(*item, true, ctx),
         }
+    }
+}
+
+/// Opens the page with the newest release in the browser.
+fn open_release_page() {
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("rundll32.exe");
+        command.arg("url.dll,FileProtocolHandler");
+        command
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    run(command.arg(RELEASE_PAGE));
+}
+
+/// Shows a saved file in Explorer. There's no such standard on Linux, where the
+/// message with its path has to do.
+fn show_file(path: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // Explorer has its own rules for quotes.
+        run(std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())));
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+}
+
+/// Starts a program without waiting for it.
+fn run(command: &mut std::process::Command) {
+    match command.spawn() {
+        Ok(mut child) => {
+            let _ = std::thread::Builder::new().spawn(move || child.wait());
+        }
+        Err(e) => report::problem(&format!("Starting a program: {e}")),
     }
 }
 

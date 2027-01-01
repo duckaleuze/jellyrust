@@ -3,6 +3,7 @@
 //! mpv draws straight into the window's framebuffer using egui's GL context, so
 //! hardware-decoded frames never pass through system memory.
 
+use crate::report;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
 use std::sync::Arc;
@@ -61,12 +62,24 @@ mod ffi {
         pub error: c_int,
     }
 
+    /// Only the leading fields, which are all we read.
+    #[repr(C)]
+    pub struct EventLogMessage {
+        pub prefix: *const c_char,
+        pub level: *const c_char,
+        pub text: *const c_char,
+        pub log_level: c_int,
+    }
+
+    pub const LOG_WARN: c_int = 30;
+
     pub const FORMAT_STRING: c_int = 1;
     pub const FORMAT_FLAG: c_int = 3;
     pub const FORMAT_DOUBLE: c_int = 5;
 
     pub const EVENT_NONE: c_int = 0;
     pub const EVENT_SHUTDOWN: c_int = 1;
+    pub const EVENT_LOG_MESSAGE: c_int = 2;
     pub const EVENT_COMMAND_REPLY: c_int = 5;
     pub const EVENT_END_FILE: c_int = 7;
     pub const EVENT_FILE_LOADED: c_int = 8;
@@ -162,6 +175,7 @@ mod ffi {
         fn mpv_command_async(ctx: *mut Handle, userdata: u64, args: *const *const c_char) -> c_int;
         fn mpv_command(ctx: *mut Handle, args: *const *const c_char) -> c_int;
         fn mpv_observe_property(ctx: *mut Handle, userdata: u64, name: *const c_char, format: c_int) -> c_int;
+        fn mpv_request_log_messages(ctx: *mut Handle, min_level: *const c_char) -> c_int;
         fn mpv_wait_event(ctx: *mut Handle, timeout: f64) -> *mut Event;
         fn mpv_set_wakeup_callback(
             ctx: *mut Handle,
@@ -225,6 +239,16 @@ const OBSERVED: &[(&str, c_int)] = &[
     ("seeking", ffi::FORMAT_FLAG),
     ("track-list", ffi::FORMAT_STRING),
     ("hwdec-current", ffi::FORMAT_STRING),
+    // Only for reports.
+    ("video-codec", ffi::FORMAT_STRING),
+    ("video-params", ffi::FORMAT_STRING),
+    ("container-fps", ffi::FORMAT_STRING),
+    ("frame-drop-count", ffi::FORMAT_STRING),
+    ("decoder-frame-drop-count", ffi::FORMAT_STRING),
+    ("audio-codec-name", ffi::FORMAT_STRING),
+    ("current-ao", ffi::FORMAT_STRING),
+    ("mpv-version", ffi::FORMAT_STRING),
+    ("ffmpeg-version", ffi::FORMAT_STRING),
 ];
 
 /// Marks replies to `sub-add`, the only command whose outcome matters.
@@ -400,6 +424,9 @@ impl Mpv {
         // SAFETY: `handle` is valid and not yet initialized.
         check(unsafe { ffi::mpv_initialize(handle) })?;
 
+        // The verbose messages say why hardware decoding is used or not.
+        // SAFETY: Valid handle and C string.
+        check(unsafe { ffi::mpv_request_log_messages(handle, c"v".as_ptr()) })?;
         for (id, (name, format)) in OBSERVED.iter().enumerate() {
             let name = cstring(name)?;
             // SAFETY: `handle` and `name` are valid; mpv copies the name.
@@ -528,6 +555,11 @@ impl Mpv {
                 ffi::EVENT_COMMAND_REPLY if event.userdata == SUB_ADD => {
                     return Some(Event::SubtitleAdded(event.error >= 0));
                 }
+                ffi::EVENT_LOG_MESSAGE if !event.data.is_null() => {
+                    // SAFETY: LOG_MESSAGE events carry an mpv_event_log_message,
+                    // whose strings are valid.
+                    unsafe { note(&*event.data.cast::<ffi::EventLogMessage>()) };
+                }
                 ffi::EVENT_END_FILE if !event.data.is_null() => {
                     // SAFETY: END_FILE events carry an mpv_event_end_file.
                     let end = unsafe { &*event.data.cast::<ffi::EventEndFile>() };
@@ -556,6 +588,23 @@ impl Mpv {
                 _ => {}
             }
         }
+    }
+}
+
+/// Keeps messages from mpv that help to understand a problem.
+///
+/// # Safety
+/// The strings in `message` must be valid.
+unsafe fn note(message: &ffi::EventLogMessage) {
+    // SAFETY: Guaranteed by the caller.
+    let (prefix, text) = unsafe { (CStr::from_ptr(message.prefix), CStr::from_ptr(message.text)) };
+    let (prefix, text) = (prefix.to_string_lossy(), text.to_string_lossy());
+    if message.log_level <= ffi::LOG_WARN {
+        report::problem(&format!("mpv, {prefix}: {text}"));
+    } else if prefix == "vd" {
+        report::decoder(&format!("{prefix}: {text}"));
+    } else if prefix.starts_with("libmpv_render") {
+        report::renderer(&format!("{prefix}: {text}"));
     }
 }
 

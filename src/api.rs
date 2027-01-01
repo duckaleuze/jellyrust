@@ -3,6 +3,7 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -199,6 +200,76 @@ pub struct Stream {
     pub streams: Vec<MediaStream>,
     pub audio_index: Option<i64>,
     pub subtitle_index: Option<i64>,
+}
+
+/// A part of a video that people may want to skip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    pub kind: SegmentKind,
+    /// In seconds.
+    pub start: f64,
+    pub end: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SegmentKind {
+    Intro,
+    Recap,
+    Commercial,
+    Preview,
+    Credits,
+}
+
+impl SegmentKind {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "Intro" => Self::Intro,
+            "Recap" => Self::Recap,
+            "Commercial" => Self::Commercial,
+            "Preview" => Self::Preview,
+            "Outro" => Self::Credits,
+            _ => return None,
+        })
+    }
+}
+
+/// Pictures of a video at regular intervals, which the server keeps as sheets of
+/// many small ones. Jellyfin calls this trickplay.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Previews {
+    /// Of one picture, in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Pictures per row and column of a sheet.
+    pub tile_width: u32,
+    pub tile_height: u32,
+    pub thumbnail_count: u32,
+    /// Milliseconds between two pictures.
+    pub interval: u32,
+    #[serde(skip)]
+    pub source_id: String,
+}
+
+impl Previews {
+    /// Whether the numbers make sense, and a sheet is small enough to load.
+    fn is_usable(&self) -> bool {
+        let fits = |size: u32, count: u32| {
+            size > 0 && count > 0 && u64::from(size) * u64::from(count) <= crate::images::MAX_DIMENSION as u64
+        };
+        fits(self.width, self.tile_width)
+            && fits(self.height, self.tile_height)
+            && self.thumbnail_count > 0
+            && self.interval > 0
+    }
+
+    /// The sheet with the picture for this time, and its column and row there.
+    pub fn locate(&self, seconds: f64) -> (u32, u32, u32) {
+        let index = (seconds.max(0.0) * 1000.0 / f64::from(self.interval)) as u32;
+        let index = index.min(self.thumbnail_count - 1);
+        let place = index % (self.tile_width * self.tile_height);
+        (index / (self.tile_width * self.tile_height), place % self.tile_width, place / self.tile_width)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -447,6 +518,108 @@ fn discover(agent: &Agent, base: &str) -> Result<String> {
     normalize_server(landed).map_err(ApiError::Other)
 }
 
+/// The newest release, if it's newer than this program. This asks GitHub and
+/// says nothing about the user or their server.
+pub fn newer_version() -> Result<Option<String>> {
+    #[derive(Deserialize)]
+    struct Release {
+        tag_name: String,
+    }
+    let url = "https://api.github.com/repos/duckaleuze/jellyrust/releases/latest";
+    #[cfg(feature = "e2e")]
+    let url = &std::env::var("JELLYRUST_UPDATES").unwrap_or(url.into());
+    let mut response = build_agent().get(url).header("Accept", "application/vnd.github+json").call()?;
+    check_status(response.status().as_u16())?;
+    let release: Release = response.body_mut().with_config().limit(1024 * 1024).read_json()?;
+    Ok(Some(release.tag_name.trim_start_matches('v').to_owned()).filter(|found| is_newer(found, VERSION)))
+}
+
+/// Compares versions like "1.2.3". Anything else is never newer.
+pub fn is_newer(found: &str, current: &str) -> bool {
+    let parse = |version: &str| -> Option<[u32; 3]> {
+        let parts = version.split('.').map(|part| part.parse().ok()).collect::<Option<Vec<u32>>>()?;
+        parts.try_into().ok()
+    };
+    matches!((parse(found), parse(current)), (Some(found), Some(current)) if found > current)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct LoginUser {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct LoginReply {
+    user: LoginUser,
+    access_token: String,
+}
+
+/// Signing in by entering a code on a device that's already signed in.
+pub struct QuickConnect {
+    agent: Agent,
+    base: String,
+    device_id: String,
+    /// Proves that we're the ones who asked for the code.
+    secret: String,
+    /// What the user has to enter.
+    pub code: String,
+}
+
+impl QuickConnect {
+    pub fn start(server: &str, device_id: &str) -> Result<Self> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Reply {
+            secret: String,
+            code: String,
+        }
+        let agent = build_agent();
+        let base = discover(&agent, &normalize_server(server).map_err(ApiError::Other)?)?;
+        let mut response = agent
+            .post(format!("{base}/QuickConnect/Initiate"))
+            .header("Authorization", auth_header(device_id, None))
+            .send_empty()?;
+        match check_status(response.status().as_u16()) {
+            Err(ApiError::Unauthorized) => return err("Quick Connect is turned off on this server."),
+            other => other?,
+        }
+        let reply: Reply = response.body_mut().with_config().limit(64 * 1024).read_json()?;
+        let (secret, code) = (checked(&reply.secret)?.to_owned(), checked(&reply.code)?.to_owned());
+        Ok(Self { agent, base, device_id: device_id.to_owned(), secret, code })
+    }
+
+    /// Whether the code has been entered.
+    pub fn is_approved(&self) -> Result<bool> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Reply {
+            authenticated: bool,
+        }
+        let url = format!("{}/QuickConnect/Connect?secret={}", self.base, self.secret);
+        let mut response = self.agent.get(url).header("Authorization", auth_header(&self.device_id, None)).call()?;
+        if response.status().as_u16() == 404 {
+            return err("The code has expired. Try again.");
+        }
+        check_status(response.status().as_u16())?;
+        let reply: Reply = response.body_mut().with_config().limit(64 * 1024).read_json()?;
+        Ok(reply.authenticated)
+    }
+
+    pub fn finish(self) -> Result<(Api, crate::config::Session)> {
+        let mut response = self
+            .agent
+            .post(format!("{}/Users/AuthenticateWithQuickConnect", self.base))
+            .header("Authorization", auth_header(&self.device_id, None))
+            .send_json(json!({ "Secret": self.secret }))?;
+        check_status(response.status().as_u16())?;
+        let reply: LoginReply = response.body_mut().with_config().limit(MAX_JSON_BYTES).read_json()?;
+        Api::signed_in(self.agent, self.base, reply, &self.device_id)
+    }
+}
+
 pub struct Api {
     agent: Agent,
     pub base: String,
@@ -472,19 +645,6 @@ impl Api {
     }
 
     pub fn login(server: &str, user: &str, password: &str, device_id: &str) -> Result<(Self, crate::config::Session)> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "PascalCase")]
-        struct User {
-            id: String,
-            name: String,
-        }
-        #[derive(Deserialize)]
-        #[serde(rename_all = "PascalCase")]
-        struct Login {
-            user: User,
-            access_token: String,
-        }
-
         let agent = build_agent();
         let base = discover(&agent, &normalize_server(server).map_err(ApiError::Other)?)?;
         let mut response = agent
@@ -495,14 +655,32 @@ impl Api {
             Err(ApiError::Unauthorized) => return err("Wrong username or password."),
             other => other?,
         }
-        let login: Login = response.body_mut().with_config().limit(MAX_JSON_BYTES).read_json()?;
+        let reply: LoginReply = response.body_mut().with_config().limit(MAX_JSON_BYTES).read_json()?;
+        Self::signed_in(agent, base, reply, device_id)
+    }
+
+    fn signed_in(
+        agent: Agent,
+        base: String,
+        reply: LoginReply,
+        device_id: &str,
+    ) -> Result<(Self, crate::config::Session)> {
         let session = crate::config::Session {
             server: base,
-            user_id: login.user.id,
-            user_name: login.user.name,
-            token: login.access_token,
+            user_id: reply.user.id,
+            user_name: reply.user.name,
+            token: reply.access_token,
         };
         Ok((Self::with_agent(agent, &session, device_id)?, session))
+    }
+
+    pub fn host(&self) -> &str {
+        let rest = self.base.split("://").nth(1).unwrap_or_default();
+        let authority = rest.split('/').next().unwrap_or_default();
+        match authority.rsplit_once(':') {
+            Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
+            _ => authority,
+        }
     }
 
     /// The header mpv sends with media requests. It has no commas or newlines.
@@ -760,6 +938,64 @@ impl Api {
         })
     }
 
+    /// Intros, credits and so on. Empty if the server doesn't know any.
+    pub fn segments(&self, item_id: &str) -> Result<Vec<Segment>> {
+        #[derive(Default, Deserialize)]
+        #[serde(rename_all = "PascalCase", default)]
+        struct Raw {
+            #[serde(rename = "Type", deserialize_with = "nullable")]
+            kind: String,
+            start_ticks: i64,
+            end_ticks: i64,
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(rename_all = "PascalCase", default)]
+        struct Reply {
+            #[serde(deserialize_with = "nullable")]
+            items: Vec<Raw>,
+        }
+        let reply: Reply = self.get(&format!("/MediaSegments/{}", checked(item_id)?))?;
+        let segments = reply.items.iter().filter_map(|raw| {
+            let (start, end) = (raw.start_ticks as f64 / TICKS_PER_SECOND, raw.end_ticks as f64 / TICKS_PER_SECOND);
+            // Shorter ones are over before anyone could skip them.
+            let kind = SegmentKind::from_name(&raw.kind).filter(|_| start >= 0.0 && end - start >= 3.0)?;
+            Some(Segment { kind, start, end })
+        });
+        Ok(segments.collect())
+    }
+
+    /// The pictures for the seek bar, if the server has made any.
+    pub fn previews(&self, item_id: &str, source_id: &str) -> Result<Option<Previews>> {
+        #[derive(Default, Deserialize)]
+        #[serde(rename_all = "PascalCase", default)]
+        struct Reply {
+            /// By media source, and then by width.
+            #[serde(deserialize_with = "nullable")]
+            trickplay: HashMap<String, HashMap<String, Previews>>,
+        }
+        let mut reply: Reply = self.get(&format!("/Items/{}?userId={}", checked(item_id)?, self.user_id))?;
+        let Some(sizes) = reply.trickplay.remove(source_id) else { return Ok(None) };
+        let best = sizes.into_values().filter(Previews::is_usable).min_by_key(|p| p.width.abs_diff(320));
+        Ok(best.map(|previews| Previews { source_id: source_id.to_owned(), ..previews }))
+    }
+
+    /// One sheet of preview pictures, as JPEG.
+    pub fn preview_sheet(&self, item_id: &str, previews: &Previews, sheet: u32) -> Result<Vec<u8>> {
+        let mut response = self
+            .agent
+            .get(format!(
+                "{}/Videos/{}/Trickplay/{}/{sheet}.jpg?mediaSourceId={}",
+                self.base,
+                checked(item_id)?,
+                previews.width,
+                checked(&previews.source_id)?
+            ))
+            .header("Authorization", &self.auth)
+            .call()?;
+        check_status(response.status().as_u16())?;
+        Ok(response.body_mut().with_config().limit(MAX_IMAGE_BYTES).read_to_vec()?)
+    }
+
     /// Joins a server-relative path to the base URL. Absolute URLs are refused,
     /// because the access token is sent along with these requests.
     fn resolve(&self, path: &str) -> Result<String> {
@@ -921,6 +1157,34 @@ mod tests {
         assert!(is_safe_id("0123456789abcdef0123456789abcdef"));
         for bad in ["", "../x", "a/b", "a?b", "a\r\nX: y", "a\"b", "%2e"] {
             assert!(!is_safe_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn compares_versions() {
+        assert!(is_newer("0.10.0", "0.9.9") && is_newer("1.0.0", "0.9.9"));
+        for not_newer in ["0.9.9", "0.9.8", "", "2", "9.9.9-beta", "9.9.9\nx"] {
+            assert!(!is_newer(not_newer, "0.9.9"), "{not_newer:?}");
+        }
+    }
+
+    #[test]
+    fn finds_preview_pictures() {
+        let previews = Previews {
+            width: 320,
+            height: 180,
+            tile_width: 10,
+            tile_height: 10,
+            thumbnail_count: 250,
+            interval: 10_000,
+            source_id: String::new(),
+        };
+        assert!(previews.is_usable());
+        assert_eq!(previews.locate(0.0), (0, 0, 0));
+        assert_eq!(previews.locate(1239.0), (1, 3, 2));
+        assert_eq!(previews.locate(1e9), (2, 9, 4));
+        for (width, interval, tile_width) in [(0, 1, 1), (320, 0, 10), (320, 1, 0), (u32::MAX, 1, u32::MAX)] {
+            assert!(!Previews { width, interval, tile_width, ..previews.clone() }.is_usable());
         }
     }
 

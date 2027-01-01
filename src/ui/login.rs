@@ -13,11 +13,44 @@ pub fn login(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>)
                 ui.add_space(side);
                 ui.vertical(|ui| {
                     ui.set_width(width);
-                    fields(ui, form, actions);
+                    if form.quick.is_some() {
+                        quick_connect(ui, form, actions);
+                    } else {
+                        fields(ui, form, actions);
+                    }
                 });
             });
         });
     });
+}
+
+fn quick_connect(ui: &mut egui::Ui, form: &LoginForm, actions: &mut Vec<Action>) {
+    ui.label(RichText::new("Quick Connect").size(32.0).strong());
+    ui.add_space(12.0);
+    match form.quick.as_ref().and_then(|quick| quick.code.as_deref()) {
+        Some(code) => {
+            ui.label(
+                "On a device that's already signed in to Jellyfin, open the user menu, choose Quick Connect and \
+                 enter this code:",
+            );
+            ui.add_space(12.0);
+            let text = RichText::new(code).size(46.0).strong().color(theme::get().accent);
+            ui.vertical_centered(|ui| ui.add(egui::Label::new(text).selectable(true)));
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Waiting for you to enter it…").color(theme::get().muted));
+            });
+        }
+        None => {
+            ui.spinner();
+        }
+    }
+    ui.add_space(16.0);
+    let cancel = Button::new("Cancel").min_size(vec2(ui.available_width(), 42.0));
+    if ui.vertical_centered(|ui| ui.add(cancel)).inner.clicked() {
+        actions.push(Action::CancelQuickConnect);
+    }
 }
 
 fn fields(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
@@ -70,6 +103,14 @@ fn fields(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
     let clicked = ui.vertical_centered(|ui| ui.add_enabled(enabled && complete, button)).inner.clicked();
     if (clicked || submit) && enabled && complete {
         actions.push(Action::SignIn);
+    }
+
+    let hint = "Sign in with a code instead of a password";
+    let button = Button::new("Use Quick Connect").min_size(vec2(ui.available_width(), 42.0));
+    let can_ask = enabled && !form.server.trim().is_empty();
+    let response = ui.vertical_centered(|ui| ui.add_enabled(can_ask, button)).inner;
+    if response.on_hover_text(hint).clicked() {
+        actions.push(Action::QuickConnect);
     }
 
     // Start at the first field that still needs filling in.

@@ -34,6 +34,16 @@ pub struct Config {
     pub autoplay_next: bool,
     /// The ID of one of the themes in `presets.rs`.
     pub theme: String,
+    /// Relative to the normal size.
+    pub subtitle_scale: f64,
+    /// Whether to ask GitHub for new versions.
+    pub check_updates: bool,
+    /// When that last happened, in seconds since 1970.
+    pub updates_checked: u64,
+    /// The newest version found.
+    pub latest_version: String,
+    /// A version the user doesn't want to hear about.
+    pub skipped_version: String,
 }
 
 impl Default for Config {
@@ -46,6 +56,11 @@ impl Default for Config {
             max_bitrate: 0,
             autoplay_next: true,
             theme: "dark".into(),
+            subtitle_scale: 1.0,
+            check_updates: true,
+            updates_checked: 0,
+            latest_version: String::new(),
+            skipped_version: String::new(),
         }
     }
 }
@@ -55,10 +70,20 @@ impl Config {
         let mut config: Self =
             fs::read(config_path()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         config.volume = if config.volume.is_finite() { config.volume.clamp(0.0, 100.0) } else { 100.0 };
+        if !(0.25..=4.0).contains(&config.subtitle_scale) {
+            config.subtitle_scale = 1.0;
+        }
         if config.device_id.len() != 32 || !config.device_id.bytes().all(|b| b.is_ascii_hexdigit()) {
             config.device_id = random_id();
         }
         config
+    }
+
+    /// The newer version to tell the user about, if any.
+    pub fn update(&self) -> Option<&str> {
+        let latest = self.latest_version.as_str();
+        let wanted = self.check_updates && latest != self.skipped_version;
+        (wanted && crate::api::is_newer(latest, env!("CARGO_PKG_VERSION"))).then_some(latest)
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -85,10 +110,14 @@ fn base_dir(env_var: &str, fallback: &str) -> PathBuf {
         .join("jellyrust")
 }
 
-fn config_path() -> PathBuf {
+pub fn config_dir() -> PathBuf {
     let (env_var, fallback) =
         if cfg!(windows) { ("APPDATA", "AppData/Roaming") } else { ("XDG_CONFIG_HOME", ".config") };
-    base_dir(env_var, fallback).join("config.json")
+    base_dir(env_var, fallback)
+}
+
+fn config_path() -> PathBuf {
+    config_dir().join("config.json")
 }
 
 pub fn image_cache_dir() -> PathBuf {

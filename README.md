@@ -9,7 +9,7 @@ directly into the same window.
 
 ## Features
 
-- Sign in with a server address, username and password
+- Sign in with your password or Quick Connect
 - Home page with Continue watching, Next up and recent additions
 - Movie and show libraries with sorting, plus search
 - Seasons and episodes, watched and favorite toggles
@@ -17,6 +17,9 @@ directly into the same window.
   external subtitles
 - Optional bitrate limit, which makes the server transcode
 - Audio and subtitle selection, resume, and automatic next episode
+- Buttons to skip intros, recaps and credits, and preview pictures on the seek bar,
+  if the server has them
+- Playback speed, subtitle size and subtitle delay
 - Progress is synced with the server
 - 24 themes, including Catppuccin, Tokyo Night, Dracula, Gruvbox, Rosé Pine and Nord
 
@@ -159,7 +162,10 @@ Add `--features accessibility` to cargo for screen reader support.
 | J / L                | Seek 30 seconds      |
 | Up / Down, scroll    | Volume               |
 | F, double-click      | Full screen          |
+| S                    | Skip intro or credits |
 | N                    | Next episode         |
+| [ / ]                | Slower or faster     |
+| Z / X                | Subtitles earlier or later |
 | Esc                  | Leave                |
 
 Elsewhere, `/` or Ctrl+F searches, Esc goes back and F5 refreshes. The side

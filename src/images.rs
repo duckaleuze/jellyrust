@@ -255,7 +255,7 @@ fn cache_path(image: &ImageRef, width: u32) -> Option<PathBuf> {
     Some(config::image_cache_dir().join(format!("{}-{kind}{width}-{}.jpg", image.item_id, image.tag)))
 }
 
-fn decode(bytes: &[u8]) -> Option<ColorImage> {
+pub fn decode(bytes: &[u8]) -> Option<ColorImage> {
     let options = DecoderOptions::default()
         .jpeg_set_out_colorspace(ColorSpace::RGBA)
         .set_max_width(MAX_DIMENSION)

@@ -3,7 +3,7 @@
 //! `JELLYRUST_E2E` names a script with one command per line:
 //! `wait MS`, `move X Y`, `click X Y`, `wheel DY`, `key NAME`, `text STRING`,
 //! `side back|forward`, `mem LABEL`,
-//! `textenv VAR`, `shot FILE.ppm`, `state`, `quit`.
+//! `textenv VAR`, `shot FILE.ppm`, `state`, `panic TEXT`, `crash`, `quit`.
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, pos2, vec2};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -123,6 +123,9 @@ impl Driver {
                 });
             }
             "state" => self.dump_state = true,
+            "panic" => panic!("{rest}"),
+            // SAFETY: Not at all. This tests what happens when a library crashes.
+            "crash" => unsafe { std::ptr::null_mut::<u32>().write_volatile(1) },
             "quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             other => panic!("unknown e2e command {other}"),
         }

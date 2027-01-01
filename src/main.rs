@@ -15,6 +15,7 @@ mod mpv;
 mod net;
 mod player;
 mod presets;
+mod report;
 mod theme;
 mod ui;
 
@@ -27,6 +28,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     memory::configure();
+    report::start();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Jellyrust")
@@ -37,5 +39,7 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    eframe::run_native("jellyrust", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+    let result = eframe::run_native("jellyrust", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))));
+    report::finish();
+    result
 }
