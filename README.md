@@ -1,4 +1,4 @@
-<img src="assets/jellyrust.svg" width="112" alt="Jellyrust icon">
+<img src="assets/icon-papirus.svg" width="112" alt="Jellyrust icon">
 
 # Jellyrust
 
