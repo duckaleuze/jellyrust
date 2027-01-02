@@ -12,7 +12,7 @@
 
 <br>
 
-<img src="assets/screenshots/home.webp" alt="Home page with Continue watching, and rows of movie posters">
+<p><img src="assets/screenshots/home.webp" alt="Home page with Continue watching, and rows of movie posters"></p>
 
 </div>
 
