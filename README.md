@@ -102,7 +102,7 @@ Both are in the [latest release](https://github.com/duckaleuze/jellyrust/release
 | | |
 | --- | --- |
 | ![A show with its episodes](assets/screenshots/show.webp) | ![Skip intro button at the start of an episode](assets/screenshots/skip.webp) |
-| ![Playback settings: quality, speed, subtitle size and subtitle delay](assets/screenshots/settings.webp) | ![The home page in four themes: Tokyo Night, Rosé Pine Dawn, Gruvbox and Dracula](assets/screenshots/themes.webp) |
+| ![The settings window, with themes, accent color and rounded corners](assets/screenshots/settings.webp) | ![The home page in four themes: Tokyo Night, Rosé Pine Dawn, Gruvbox and Dracula](assets/screenshots/themes.webp) |
 
 They show [Blender's free films](#credits-and-license).
 
