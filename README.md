@@ -264,6 +264,12 @@ cargo audit
 `--features e2e` adds a scripted UI driver, described in `src/e2e.rs`. It also
 disables sound. Don't ship builds that have it.
 
+## How it was made
+
+Jellyrust was made with the help of AI. It's tested against a real Jellyfin server, and the
+code is all here to read. If something looks wrong, please
+[open an issue](https://github.com/duckaleuze/jellyrust/issues).
+
 ## Credits and license
 
 Jellyrust is licensed under [GPL-3.0-or-later](LICENSE) and comes with no warranty.
