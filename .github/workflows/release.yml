@@ -259,13 +259,13 @@ jobs:
             echo
             echo "**Windows:** download the \`windows\` zip file below, extract it and open \`jellyrust.exe\`. Use \`x86_64\` for normal PCs and \`arm64\` for ARM ones, like those with a Snapdragon. Windows may warn that it doesn't know the program: choose **More info**, then **Run anyway**."
             echo
-            echo "**Mac with Apple silicon (M1 or newer):** run \`brew install --cask duckaleuze/tap/jellyrust\` with [Homebrew](https://github.com/$GITHUB_REPOSITORY#mac). Or download the \`macos\` zip file below, open it and move Jellyrust to your Applications folder. The first time, macOS says it can't verify the app: go to **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. If it asks about your local network, choose **Allow**."
+            echo "**Mac with Apple silicon (M1 or newer):** run \`brew install --cask duckaleuze/tap/jellyrust\` with [Homebrew](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/install.md#mac). Or download the \`macos\` zip file below, open it and move Jellyrust to your Applications folder. The first time, macOS says it can't verify the app: go to **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. If it asks about your local network, choose **Allow**."
             echo
             echo "**Linux:** install, or update with the same command:"
             echo
             echo "    curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh"
             echo
-            echo "On Linux, playing video needs [mpv's library](https://github.com/$GITHUB_REPOSITORY#mpv)."
+            echo "On Linux, playing video needs [mpv's library](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/install.md#mpv)."
             echo
             echo "> [!IMPORTANT]"
             echo "> **The Mac and ARM versions need testing.** They pass automatic tests, but have hardly been used on real devices yet. If you run one, please [open an issue](https://github.com/$GITHUB_REPOSITORY/issues) and say whether it works, even if everything is fine."

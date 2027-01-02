@@ -1,0 +1,43 @@
+# Benchmarks
+
+[Back to Jellyrust](../README.md)
+
+Jellyrust 0.3.0 compared with the official [Jellyfin Desktop](https://github.com/jellyfin/jellyfin-desktop)
+2.1.0-pre2, installed natively.
+
+![Speed: the window appears in 0.06 s instead of 0.37, the home page is loaded in 0.33 s instead of 1.52, video starts in 0.45 s instead of 0.49 and exits in 0.04 s instead of 0.11, and the app closes in 0.01 s instead of 0.06](../assets/benchmark-speed.svg)
+
+![Memory: 32 MB of RAM instead of 412 on the home page, 104 MB instead of 580 while playing, 67 MB instead of 562 after a video, and 142 MB of video memory instead of 231 while playing](../assets/benchmark-memory.svg)
+
+![Processor: 2.4% of a core instead of 8.6% while playing, 0.0% instead of 0.2% when idle, and 0.06 s of CPU time instead of 1.67 to open](../assets/benchmark-cpu.svg)
+
+## How this was measured
+
+- Averages of three runs on January 1, 2027, with an Intel i7-12700KF, a Radeon
+  RX 9060 XT, CachyOS and a server on the local network.
+- Both apps ran in the same 1280x800 virtual KWin session and resumed the same
+  1080p HEVC HDR film at the same position, in its original quality.
+- Opening, starting and exiting are timed from recordings of the screen, to
+  within about 20 ms. Closing is timed until every process has ended.
+- RAM is the proportional set size (PSS) of all the app's processes. "After a
+  video" is 15 seconds after leaving it.
+- Both had been opened before, so files were already cached. A first start after
+  booting takes longer.
+- Settings were left at their defaults. The official app then copies decoded
+  video through system memory, which explains part of its CPU use.
+- Sound was off for both, and Jellyrust was built with `--features e2e` to
+  script it.
+
+## How it stays light
+
+- Nothing is redrawn unless something changes, so an idle window uses no CPU.
+- Only visible images are loaded. They're scaled by the server to the size on
+  screen, decoded on worker threads and cached on disk (up to 256 MB).
+- Libraries load a page at a time, and only visible rows are laid out.
+- Video is drawn once per video frame, without copies through system memory on
+  Windows, and on Wayland with VA-API.
+- mpv and its 200 or so libraries are loaded for the first video, and the player
+  is freed 10 seconds after the last one.
+- Freed memory goes back to the system right away. See `src/memory.rs`.
+
+Most of what's left on the home page belongs to the graphics driver.
