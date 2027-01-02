@@ -1,15 +1,18 @@
-//! Small safe wrapper around libmpv's client and OpenGL render APIs.
+//! Small safe wrapper around libmpv's client and render APIs.
 //!
-//! mpv draws straight into the window's framebuffer using egui's GL context, so
-//! hardware-decoded frames never pass through system memory.
+//! mpv draws straight into the window using egui's OpenGL context, or its Direct3D
+//! device on Windows, so hardware-decoded frames never pass through system memory.
+
+#[cfg_attr(windows, path = "mpv/direct3d.rs")]
+#[cfg_attr(not(windows), path = "mpv/opengl.rs")]
+mod gpu;
 
 use crate::report;
+pub use gpu::Gpu;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, Ordering};
-
-pub type GetProcAddress = Arc<dyn Fn(&CStr) -> *const c_void + Send + Sync>;
 
 mod ffi {
     use super::*;
@@ -29,18 +32,6 @@ mod ffi {
     pub struct RenderParam {
         pub kind: c_int,
         pub data: *mut c_void,
-    }
-    #[repr(C)]
-    pub struct OpenGlInitParams {
-        pub get_proc_address: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
-        pub get_proc_address_ctx: *mut c_void,
-    }
-    #[repr(C)]
-    pub struct OpenGlFbo {
-        pub fbo: c_int,
-        pub w: c_int,
-        pub h: c_int,
-        pub internal_format: c_int,
     }
     #[repr(C)]
     pub struct Event {
@@ -91,11 +82,6 @@ mod ffi {
 
     pub const PARAM_END: c_int = 0;
     pub const PARAM_API_TYPE: c_int = 1;
-    pub const PARAM_OPENGL_INIT: c_int = 2;
-    pub const PARAM_OPENGL_FBO: c_int = 3;
-    pub const PARAM_FLIP_Y: c_int = 4;
-    pub const PARAM_X11_DISPLAY: c_int = 8;
-    pub const PARAM_WL_DISPLAY: c_int = 9;
     pub const PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
 
     /// Declares functions that are looked up in libmpv when it's loaded.
@@ -148,7 +134,7 @@ mod ffi {
     }
 
     /// Where libmpv is, and what to say if it isn't.
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn library() -> (&'static str, &'static str) {
         ("libmpv.so.2", "mpv's library (libmpv.so.2) isn't installed")
     }
@@ -163,6 +149,19 @@ mod ffi {
             std::env::current_exe().unwrap_or_default().parent().map(Into::into).unwrap_or_default()
         };
         (folder.join("libmpv-2.dll"), "libmpv-2.dll is missing. Keep it in the same folder as jellyrust.exe")
+    }
+
+    /// Macs don't have it either, so it's inside the app.
+    #[cfg(target_os = "macos")]
+    fn library() -> (std::path::PathBuf, &'static str) {
+        let folder: std::path::PathBuf = if cfg!(test) {
+            concat!(env!("CARGO_MANIFEST_DIR"), "/target/mpv").into()
+        } else {
+            // From Jellyrust.app/Contents/MacOS/jellyrust.
+            let program = std::env::current_exe().unwrap_or_default();
+            program.ancestors().nth(2).map(|contents| contents.join("Frameworks")).unwrap_or_default()
+        };
+        (folder.join("libmpv.2.dylib"), "libmpv.2.dylib is missing from the app. Download Jellyrust again")
     }
 
     functions! {
@@ -221,14 +220,6 @@ pub enum Event {
     Shutdown,
 }
 
-/// The window system connection, needed for zero-copy hardware decoding.
-#[derive(Clone, Copy)]
-pub enum NativeDisplay {
-    Wayland(*mut c_void),
-    X11(*mut c_void),
-    Unknown,
-}
-
 /// Properties reported through [`Event::Property`]. The observer ID is the index.
 const OBSERVED: &[(&str, c_int)] = &[
     ("time-pos", ffi::FORMAT_DOUBLE),
@@ -270,14 +261,13 @@ pub struct Mpv {
     render: Arc<Renderer>,
     // Referenced by mpv's callbacks, so they're freed after mpv in `drop`.
     wake: *mut WakeUp,
-    get_proc_address: *mut GetProcAddress,
+    gpu: *mut Gpu,
 }
 
 /// The render half, shared with egui's paint callback.
 ///
-/// The pointer is only used on the UI thread, where the GL context is current:
-/// egui_glow runs paint callbacks there, and `Mpv` (neither Send nor Sync) does
-/// the rest. It's null once `Mpv` has been dropped, so a leftover paint callback
+/// The pointer is only used on the UI thread, where a GL context is current: paint
+/// callbacks run there, and `Mpv` (neither Send nor Sync) does the rest. It's null once `Mpv` has been dropped, so a leftover paint callback
 /// does nothing instead of using a freed context.
 pub struct Renderer(AtomicPtr<ffi::RenderContext>);
 
@@ -314,15 +304,6 @@ unsafe extern "C" fn on_events(data: *mut c_void) {
     wake(Wake::Events);
 }
 
-unsafe extern "C" fn on_get_proc_address(data: *mut c_void, name: *const c_char) -> *mut c_void {
-    // SAFETY: `data` is the `get_proc_address` allocation, which outlives the
-    // render context, and mpv passes a valid C string.
-    unsafe {
-        let load = &*data.cast::<GetProcAddress>();
-        load(CStr::from_ptr(name)).cast_mut()
-    }
-}
-
 /// Options applied before mpv starts. Media comes from a remote server, so
 /// anything that would let a stream reach local files or run code is off.
 const OPTIONS: &[(&str, &str)] = &[
@@ -352,6 +333,14 @@ const OPTIONS: &[(&str, &str)] = &[
     ("load-scripts", "no"),
     ("ytdl", "no"),
     ("osc", "no"),
+    // These come with mpv. Nothing uses them here, but each would run all the time.
+    ("load-auto-profiles", "no"),
+    ("load-commands", "no"),
+    ("load-console", "no"),
+    ("load-context-menu", "no"),
+    ("load-positioning", "no"),
+    ("load-select", "no"),
+    ("load-stats-overlay", "no"),
     ("terminal", "no"),
     ("input-default-bindings", "no"),
     ("input-vo-keyboard", "no"),
@@ -370,20 +359,34 @@ const OPTIONS: &[(&str, &str)] = &[
     ("demuxer-lavf-o", "protocol_whitelist=[http,https,httpproxy,tls,tcp,crypto,data]"),
 ];
 
+/// Options that mpv may not have, because it's an older version or was built without
+/// scripting or curl. Then there's nothing to turn off.
+const MAY_BE_MISSING: &[&str] = &[
+    "curl-buffer-size",
+    "curl-max-redirects",
+    "hwdec-threads",
+    "load-auto-profiles",
+    "load-commands",
+    "load-console",
+    "load-context-menu",
+    "load-positioning",
+    "load-scripts",
+    "load-select",
+    "load-stats-overlay",
+    "osc",
+    "ytdl",
+];
+
 impl Mpv {
-    /// The GL context must be current on the calling thread.
-    pub fn new(
-        get_proc_address: GetProcAddress,
-        display: NativeDisplay,
-        wake: impl Fn(Wake) + Send + Sync + 'static,
-    ) -> Result<Self, String> {
-        let mut mpv = Self::start(get_proc_address, wake)?;
-        mpv.attach(display)?;
+    /// With OpenGL, the context must be current on the calling thread.
+    pub fn new(gpu: Gpu, wake: impl Fn(Wake) + Send + Sync + 'static) -> Result<Self, String> {
+        let mut mpv = Self::start(wake)?;
+        mpv.attach(gpu)?;
         Ok(mpv)
     }
 
     /// Starts mpv without anything to draw on yet.
-    fn start(get_proc_address: GetProcAddress, wake: impl Fn(Wake) + Send + Sync + 'static) -> Result<Self, String> {
+    fn start(wake: impl Fn(Wake) + Send + Sync + 'static) -> Result<Self, String> {
         ffi::load()?;
         // SAFETY: No preconditions. Rust programs keep LC_NUMERIC at "C", which
         // mpv requires, because nothing here calls setlocale for it.
@@ -396,18 +399,12 @@ impl Mpv {
             handle,
             render: Arc::new(Renderer(AtomicPtr::new(ptr::null_mut()))),
             wake: Box::into_raw(Box::new(Box::new(wake))),
-            get_proc_address: Box::into_raw(Box::new(get_proc_address)),
+            gpu: ptr::null_mut(),
         };
 
         for (name, value) in OPTIONS {
             match mpv.set_option(name, value) {
-                // Missing when mpv was built without scripting or curl, in which
-                // case there's nothing to turn off, or in older versions.
-                Err(_)
-                    if matches!(
-                        *name,
-                        "osc" | "ytdl" | "load-scripts" | "curl-max-redirects" | "curl-buffer-size" | "hwdec-threads"
-                    ) => {}
+                Err(_) if MAY_BE_MISSING.contains(name) => {}
                 result => result.map_err(|e| format!("mpv option {name}: {e}"))?,
             }
         }
@@ -435,26 +432,11 @@ impl Mpv {
         Ok(mpv)
     }
 
-    fn attach(&mut self, display: NativeDisplay) -> Result<(), String> {
-        let mut init = ffi::OpenGlInitParams {
-            get_proc_address: on_get_proc_address,
-            get_proc_address_ctx: self.get_proc_address.cast(),
-        };
-        let mut params = vec![
-            ffi::RenderParam { kind: ffi::PARAM_API_TYPE, data: c"opengl".as_ptr().cast_mut().cast() },
-            ffi::RenderParam { kind: ffi::PARAM_OPENGL_INIT, data: (&raw mut init).cast() },
-        ];
-        match display {
-            NativeDisplay::Wayland(data) => params.push(ffi::RenderParam { kind: ffi::PARAM_WL_DISPLAY, data }),
-            NativeDisplay::X11(data) => params.push(ffi::RenderParam { kind: ffi::PARAM_X11_DISPLAY, data }),
-            NativeDisplay::Unknown => {}
-        }
-        params.push(ffi::RenderParam { kind: ffi::PARAM_END, data: ptr::null_mut() });
-
-        let mut render = ptr::null_mut();
-        // SAFETY: The parameter list is terminated, and everything it points to
-        // lives through the call (the loader and display live longer still).
-        check(unsafe { ffi::mpv_render_context_create(&raw mut render, self.handle, params.as_mut_ptr()) })?;
+    fn attach(&mut self, gpu: Gpu) -> Result<(), String> {
+        self.gpu = Box::into_raw(Box::new(gpu));
+        // SAFETY: The handle is valid, and the allocation is only freed after the
+        // render context.
+        let render = unsafe { (*self.gpu).attach(self.handle) }?;
         self.render = Arc::new(Renderer(AtomicPtr::new(render)));
 
         // SAFETY: Both handles are valid, and `wake` is only freed after they are
@@ -639,31 +621,28 @@ impl Renderer {
         }
     }
 
-    /// Draws the current frame over the whole default framebuffer.
-    pub fn draw(&self, width: i32, height: i32) {
+    /// Draws the current frame.
+    ///
+    /// # Safety
+    /// `target` must be valid parameters for where to draw.
+    unsafe fn render<const N: usize>(&self, target: [ffi::RenderParam; N]) {
         let context = self.0.load(Ordering::Acquire);
-        if context.is_null() || width <= 0 || height <= 0 {
+        if context.is_null() {
             return;
         }
-        let mut fbo = ffi::OpenGlFbo { fbo: 0, w: width, h: height, internal_format: 0 };
-        let mut flip: c_int = 1;
-        // The swap already waits for vsync; waiting here would stall the UI.
+        // Showing the window already waits for vsync; waiting here would stall the UI.
         let mut block: c_int = 0;
-        let mut params = [
-            ffi::RenderParam { kind: ffi::PARAM_OPENGL_FBO, data: (&raw mut fbo).cast() },
-            ffi::RenderParam { kind: ffi::PARAM_FLIP_Y, data: (&raw mut flip).cast() },
-            ffi::RenderParam { kind: ffi::PARAM_BLOCK_FOR_TARGET_TIME, data: (&raw mut block).cast() },
-            ffi::RenderParam { kind: ffi::PARAM_END, data: ptr::null_mut() },
-        ];
-        // SAFETY: Terminated list of live parameters. Runs in egui's paint
-        // callback, where the GL context is current.
+        let mut params: Vec<_> = target.into();
+        params.push(ffi::RenderParam { kind: ffi::PARAM_BLOCK_FOR_TARGET_TIME, data: (&raw mut block).cast() });
+        params.push(ffi::RenderParam { kind: ffi::PARAM_END, data: ptr::null_mut() });
+        // SAFETY: Terminated list of live parameters.
         unsafe { ffi::mpv_render_context_render(context, params.as_mut_ptr()) };
     }
 }
 
 impl Drop for Mpv {
-    /// Must run on the UI thread with the GL context current, as in
-    /// `eframe::App::on_exit`, and not while a paint callback is running.
+    /// Must run on the UI thread with the GL context current, as in `App::on_exit`,
+    /// and not while a paint callback is running.
     fn drop(&mut self) {
         // SAFETY: mpv requires the render context to go first. After both are
         // gone no callback can run, so the boxes they point to can be freed.
@@ -675,7 +654,9 @@ impl Drop for Mpv {
             }
             ffi::mpv_terminate_destroy(self.handle);
             drop(Box::from_raw(self.wake));
-            drop(Box::from_raw(self.get_proc_address));
+            if !self.gpu.is_null() {
+                drop(Box::from_raw(self.gpu));
+            }
         }
     }
 }
@@ -691,6 +672,6 @@ mod tests {
             eprintln!("skipped, because libmpv isn't installed");
             return;
         }
-        Mpv::start(Arc::new(|_: &CStr| ptr::null()), |_| {}).map(drop).unwrap();
+        Mpv::start(|_| {}).map(drop).unwrap();
     }
 }

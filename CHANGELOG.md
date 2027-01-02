@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.0
+
+### New
+
+* **A new look:** a slim sidebar with an icon for each library, which leaves more room for posters.
+  Point at an icon to see its name. The player has new controls too, and the app has a new icon.
+* **Jellyrust for Mac,** for Apple silicon (M1 or newer) and macOS 12 or newer. It includes
+  everything. It's brand new, so please say whether it works for you.
+* **A settings window** instead of a menu, with a new **About** page that shows your version and
+  checks for updates when you ask. Save report is there as well.
+* **Any accent color you like,** and a choice between round and square corners.
+
+### Better
+
+* **Much less memory on Windows:** on our test PC, the home page went from 56 to 23 MB, and a
+  playing film from 187 to 122 MB and from 40% to 20% of one processor core. Jellyrust now draws
+  with Direct3D there instead of OpenGL, and decoded video stays on the graphics card. It also no
+  longer needs a driver with OpenGL, which ARM computers often don't have.
+* **A little less memory on Linux:** parts of mpv that Jellyrust doesn't use are no longer
+  started, and the list of installed fonts is only read when a title needs one of them.
+* Reports from Windows 10 before version 22H2 now show the same memory use as Task Manager.
+  Until now they showed too much.
+
+### Fixed
+
+* If the graphics driver is restarted or updated on Windows, Jellyrust carries on where it was.
+
 ## 0.3.0
 
 ### New

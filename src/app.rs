@@ -2,14 +2,14 @@
 
 use crate::api::{Api, ApiError, Item, Sort, UserData};
 use crate::config::Config;
+use crate::idle::IdleInhibitor;
 use crate::images::{self, Images};
-use crate::mpv::{GetProcAddress, Mpv, NativeDisplay, Wake};
+use crate::mpv::{Gpu, Mpv, Wake};
 use crate::net::{Msg, Net, Res};
 use crate::player::{Outcome, Player};
 use crate::report::{self, Activity};
 use crate::{memory, theme, ui};
-use eframe::egui::{self, Key, Modifiers, ViewportCommand};
-use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+use egui::{self, Key, Modifiers, ViewportCommand};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +29,6 @@ const MAX_PAGES: usize = 8;
 const EVENT_DELAY: Duration = Duration::from_millis(60);
 const HOME_MAX_AGE: Duration = Duration::from_secs(300);
 const UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 3600);
-const RELEASE_PAGE: &str = "https://github.com/duckaleuze/jellyrust/releases/latest";
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Route {
@@ -50,9 +49,18 @@ pub enum Action {
     Back,
     Forward,
     Open(Item),
-    Play { item: Item, from_start: bool },
-    LoadPage { id: String, page: usize },
-    SetSort { id: String, sort: Sort },
+    Play {
+        item: Item,
+        from_start: bool,
+    },
+    LoadPage {
+        id: String,
+        page: usize,
+    },
+    SetSort {
+        id: String,
+        sort: Sort,
+    },
     SetPlayed(String, bool),
     SetFavorite(String, bool),
     Search(String),
@@ -62,12 +70,27 @@ pub enum Action {
     SetBitrate(u64),
     ToggleAutoplay,
     SetTheme(&'static str),
+    /// Like "#e86a33", or empty for the one of the theme.
+    SetAccent(String),
+    ToggleCorners,
+    ShowSettings(ui::Tab),
+    CloseSettings,
     QuickConnect,
     CancelQuickConnect,
     ToggleUpdates,
-    ShowUpdate,
+    CheckForUpdate,
     SkipUpdate,
+    /// Opens a web page in the browser.
+    Visit(&'static str),
     SaveReport,
+}
+
+/// A check for updates that the user asked for.
+#[derive(Clone, Copy, PartialEq)]
+pub enum UpdateCheck {
+    Idle,
+    Checking,
+    Failed,
 }
 
 /// A library or collection, loaded one page at a time as it's scrolled.
@@ -175,39 +198,32 @@ pub struct App {
     searched: String,
     search_due: Option<Instant>,
     toast: Option<(String, Instant)>,
+    /// The page of the settings window, if it's open.
+    settings: Option<ui::Tab>,
+    update_check: UpdateCheck,
     player: Option<Player>,
     /// Created on demand, and freed a while after the last video.
     mpv: Option<Mpv>,
     mpv_used: Instant,
     trim_at: Option<Instant>,
     had_video: bool,
-    get_proc_address: Option<GetProcAddress>,
-    display: NativeDisplay,
-    idle: Option<crate::idle::IdleInhibitor>,
+    was_playing: bool,
+    /// What video is drawn with. `None` if the window can't show any.
+    gpu: Option<Gpu>,
+    idle: Option<IdleInhibitor>,
     #[cfg(feature = "e2e")]
     driver: Option<crate::e2e::Driver>,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let display = match cc.display_handle().map(|handle| handle.as_raw()) {
-            Ok(RawDisplayHandle::Wayland(d)) => NativeDisplay::Wayland(d.display.as_ptr()),
-            Ok(RawDisplayHandle::Xlib(d)) => {
-                d.display.map_or(NativeDisplay::Unknown, |display| NativeDisplay::X11(display.as_ptr()))
-            }
-            _ => NativeDisplay::Unknown,
-        };
-        if let Some(gl) = &cc.gl {
-            use eframe::glow::{self, HasContext as _};
-            // SAFETY: The context is current, and these names are valid.
-            let text = unsafe { [glow::RENDERER, glow::VERSION].map(|name| gl.get_parameter_string(name)) };
-            report::set_graphics(text.join(", OpenGL "));
-        }
+    /// The inhibitor must not outlive the window, which `on_exit` takes care of.
+    pub fn new(ctx: &egui::Context, gpu: Option<Gpu>, idle: Option<IdleInhibitor>) -> Self {
         let config = Config::load();
-        theme::apply(&cc.egui_ctx, &config.theme);
+        theme::install_font(ctx);
+        theme::apply(ctx, &config);
         let mut app = Self {
-            net: Net::new(&cc.egui_ctx),
-            images: Images::new(&cc.egui_ctx),
+            net: Net::new(ctx),
+            images: Images::new(ctx),
             store: Store::default(),
             login: LoginForm { server: config.last_server.clone(), ..Default::default() },
             routes: vec![Route::Home],
@@ -216,14 +232,16 @@ impl App {
             searched: String::new(),
             search_due: None,
             toast: None,
+            settings: None,
+            update_check: UpdateCheck::Idle,
             player: None,
             mpv: None,
             mpv_used: Instant::now(),
             trim_at: None,
             had_video: false,
-            get_proc_address: cc.get_proc_address.clone(),
-            display,
-            idle: crate::idle::IdleInhibitor::new(cc),
+            was_playing: false,
+            gpu,
+            idle,
             #[cfg(feature = "e2e")]
             driver: crate::e2e::Driver::from_env(),
             config,
@@ -251,8 +269,10 @@ impl App {
     fn save_report(&mut self) {
         let config = &self.config;
         let settings = format!(
-            "theme {}, quality {}, next episode automatically: {}, subtitle size {}",
+            "theme {}, accent color {}, rounded corners: {}, quality {}, next episode automatically: {}, subtitle size {}",
             theme::find(&config.theme).name,
+            if config.accent.is_empty() { "from the theme" } else { &config.accent },
+            config.rounded_corners,
             ui::BITRATES.iter().find(|b| b.0 == config.max_bitrate).map_or("custom", |b| b.1),
             config.autoplay_next,
             config.subtitle_scale
@@ -305,6 +325,7 @@ impl App {
         self.search.clear();
         self.searched.clear();
         self.search_due = None;
+        self.settings = None;
         self.player = None;
         if let Some(mpv) = &self.mpv {
             let _ = mpv.command(&["stop"]);
@@ -354,13 +375,19 @@ impl App {
                 }
             }
             Msg::Update(Ok(found)) => {
+                self.update_check = UpdateCheck::Idle;
                 self.config.latest_version = found.unwrap_or_default();
                 let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
                 self.config.updates_checked = now.map_or(0, |d| d.as_secs());
                 self.save_config();
             }
             // It will be checked again the next time.
-            Msg::Update(Err(e)) => report::problem(&format!("Checking for updates: {e}")),
+            Msg::Update(Err(e)) => {
+                report::problem(&format!("Checking for updates: {e}"));
+                if self.update_check == UpdateCheck::Checking {
+                    self.update_check = UpdateCheck::Failed;
+                }
+            }
             Msg::Segments(item, result) => {
                 if let (Some(player), Ok(segments)) = (&mut self.player, result) {
                     player.on_segments(&item, segments);
@@ -583,25 +610,24 @@ impl App {
         }
     }
 
-    fn play(&mut self, item: Item, from_start: bool, ctx: &egui::Context) {
+    fn start_mpv(&mut self, ctx: &egui::Context) -> Result<(), String> {
         if self.mpv.is_none() {
-            let Some(loader) = self.get_proc_address.clone() else {
-                report::problem("Playback needs OpenGL");
-                return self.show_toast("Playback needs OpenGL, which isn't available.".into());
-            };
+            let gpu = self.gpu.clone().ok_or("it needs OpenGL, which isn't available")?;
             let wake = ctx.clone();
-            match Mpv::new(loader, self.display, move |why| match why {
+            self.mpv = Some(Mpv::new(gpu, move |why| match why {
                 // A plain `request_repaint` draws two frames, which would double
                 // the work of playing video.
                 Wake::Frame => wake.request_repaint_after(Duration::from_nanos(1)),
                 Wake::Events => wake.request_repaint_after(EVENT_DELAY),
-            }) {
-                Ok(mpv) => self.mpv = Some(mpv),
-                Err(e) => {
-                    report::problem(&format!("Starting mpv: {e}"));
-                    return self.show_toast(format!("Couldn't start the video player: {e}"));
-                }
-            }
+            })?);
+        }
+        Ok(())
+    }
+
+    fn play(&mut self, item: Item, from_start: bool, ctx: &egui::Context) {
+        if let Err(e) = self.start_mpv(ctx) {
+            report::problem(&format!("Starting mpv: {e}"));
+            return self.show_toast(format!("Couldn't start the video player: {e}"));
         }
         // The speed carries over to the next episode.
         let speed = self.player.as_ref().map_or(1.0, Player::speed);
@@ -641,6 +667,9 @@ impl App {
                 Some(left) => ctx.request_repaint_after(left),
                 None => {
                     self.mpv = None;
+                    if let Some(gpu) = &self.gpu {
+                        gpu.trim();
+                    }
                     memory::trim();
                 }
             }
@@ -717,7 +746,11 @@ impl App {
                 self.save_config();
                 self.check_for_update();
             }
-            Action::ShowUpdate => open_release_page(),
+            Action::CheckForUpdate => {
+                self.update_check = UpdateCheck::Checking;
+                self.net.check_for_update();
+            }
+            Action::Visit(page) => open_page(page),
             Action::SkipUpdate => {
                 self.config.skipped_version.clone_from(&self.config.latest_version);
                 self.save_config();
@@ -736,8 +769,24 @@ impl App {
                 self.save_config();
             }
             Action::SetTheme(id) => {
-                theme::apply(ctx, id);
                 self.config.theme = id.to_owned();
+                theme::apply(ctx, &self.config);
+                self.save_config();
+            }
+            Action::SetAccent(color) => {
+                // Changes all the time while picking one, so it's saved when the window closes.
+                self.config.accent = color;
+                theme::apply(ctx, &self.config);
+            }
+            Action::ToggleCorners => {
+                self.config.rounded_corners = !self.config.rounded_corners;
+                theme::apply(ctx, &self.config);
+                self.save_config();
+            }
+            Action::ShowSettings(tab) => self.settings = Some(tab),
+            Action::CloseSettings => {
+                self.settings = None;
+                self.update_check = UpdateCheck::Idle;
                 self.save_config();
             }
         }
@@ -762,32 +811,47 @@ impl App {
 
     fn main_ui(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let route = self.routes.last().cloned().unwrap_or(Route::Home);
-        let account = self.config.session.as_ref();
-        ui::top_bar(
-            ui,
-            &ui::TopBar {
-                route: &route,
-                can_go_back: self.routes.len() > 1,
-                views: self.store.views.as_deref().unwrap_or_default(),
-                user: account.map_or("", |s| &s.user_name),
-                server: account.map_or("", |s| &s.server),
-                bitrate: self.config.max_bitrate,
-                autoplay: self.config.autoplay_next,
-                theme: &self.config.theme,
-                update: self.config.update(),
-                check_updates: self.config.check_updates,
+        let views = self.store.views.as_deref().unwrap_or_default();
+        let is_section = |route: &&Route| match route {
+            Route::Home => true,
+            Route::Library(id) => views.iter().any(|view| view.id == *id),
+            _ => false,
+        };
+        let sidebar = ui::Sidebar {
+            section: self.routes.iter().rev().find(is_section).filter(|_| route != Route::Search),
+            views,
+            settings: self.settings,
+            update: self.config.update().is_some(),
+        };
+        ui::sidebar(ui, &sidebar, actions);
+
+        let library = if let Route::Library(id) = &route { self.store.libraries.get(id) } else { None };
+        let header = ui::Header {
+            title: match &route {
+                Route::Home => "Home",
+                Route::Search => "Search",
+                Route::Library(_) => library.map_or("", |library| &library.item.name),
+                Route::Item(id) | Route::Series { id, .. } => self.store.items.get(id).map_or("", |item| &item.name),
             },
-            &mut self.search,
-            actions,
-        );
-        let mut page = ui::Page { store: &self.store, images: &mut self.images, actions };
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::get().bg)).show(ui, |ui| match &route {
-            Route::Home => page.home(ui),
-            Route::Search => page.search(ui, &self.search),
-            Route::Library(id) => page.library(ui, id),
-            Route::Item(id) => page.item(ui, id),
-            Route::Series { id, season } => page.series(ui, id, season.as_deref()),
+            count: library.and_then(|library| library.total),
+            can_go_back: self.routes.len() > 1 && !is_section(&&route),
+            sort: library.map(|library| (library.item.id.as_str(), library.sort)),
+        };
+        ui::page(ui, |ui| {
+            ui::header(ui, &header, &mut self.search, actions);
+            let mut page = ui::Page { store: &self.store, images: &mut self.images, actions };
+            match &route {
+                Route::Home => page.home(ui),
+                Route::Search => page.search(ui, &self.search),
+                Route::Library(id) => page.library(ui, id),
+                Route::Item(id) => page.item(ui, id),
+                Route::Series { id, season } => page.series(ui, id, season.as_deref()),
+            }
         });
+        if let Some(tab) = self.settings {
+            let settings = ui::Settings { tab, config: &self.config, check: self.update_check };
+            return ui::settings(ui.ctx(), &settings, actions);
+        }
 
         // Leave keys alone while typing or while a menu is open.
         if !ui.ctx().egui_wants_keyboard_input() && !egui::Popup::is_any_open(ui.ctx()) {
@@ -826,9 +890,11 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    /// Also runs while the window is hidden, which keeps playback going.
-    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+/// What the window calls.
+impl App {
+    /// Runs before `ui`, and by itself while the window is hidden, which keeps
+    /// playback going.
+    pub fn logic(&mut self, ctx: &egui::Context) {
         while let Some(msg) = self.net.poll() {
             self.handle(msg);
             self.trim_soon();
@@ -844,6 +910,12 @@ impl eframe::App for App {
             _ => Outcome::Continue,
         };
         self.finish(outcome, ctx);
+        // Starting a video leaves a lot behind, such as what its shaders were made from.
+        let playing = self.player.as_ref().is_some_and(Player::is_playing);
+        if playing && !self.was_playing {
+            self.trim_soon();
+        }
+        self.was_playing = playing;
         report::set_activity(match &self.player {
             Some(player) if player.is_playing() => Activity::Playing,
             Some(_) => Activity::Paused,
@@ -852,11 +924,11 @@ impl eframe::App for App {
             None => Activity::Browsing,
         });
         if let Some(idle) = &mut self.idle {
-            idle.set(self.player.as_ref().is_some_and(Player::is_playing));
+            idle.set(playing);
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if let Some(mpv) = &self.mpv {
             mpv.renderer().update();
@@ -901,7 +973,7 @@ impl eframe::App for App {
     }
 
     #[cfg_attr(not(feature = "e2e"), expect(unused_variables))]
-    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+    pub fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         // egui makes its font texture as wide as the graphics card allows, which
         // costs 2 MB here and another 2 MB on the card before any text is drawn.
         if let Some(side) = &mut input.max_texture_side {
@@ -914,13 +986,39 @@ impl eframe::App for App {
         }
     }
 
-    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        theme::get().bg.to_normalized_gamma_f32()
+    /// Carries on after the graphics driver was restarted or updated, which loses
+    /// everything that was on the graphics card.
+    #[cfg(windows)]
+    pub fn replace_gpu(&mut self, gpu: Gpu, ctx: &egui::Context) {
+        self.mpv = None;
+        self.gpu = Some(gpu);
+        self.images.forget();
+        // The logo, which is made again when it's needed.
+        ctx.data_mut(|data| data.remove_by_type::<egui::TextureHandle>());
+        if self.player.is_none() {
+            return;
+        }
+        match self.start_mpv(ctx) {
+            Ok(()) => {
+                if let (Some(player), Some(mpv)) = (&mut self.player, &self.mpv) {
+                    player.restart_after_loss(&self.net, mpv);
+                }
+            }
+            Err(e) => {
+                report::problem(&format!("Starting mpv: {e}"));
+                self.close_player(ctx);
+                self.show_toast(format!("Couldn't start the video player: {e}"));
+            }
+        }
     }
 
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+    /// Must be called while the window still exists, with its GL context current.
+    pub fn on_exit(&mut self) {
         if let Some(mut player) = self.player.take() {
             player.stop(&self.net);
+            let _ = self.config.save();
+        }
+        if self.settings.is_some() {
             let _ = self.config.save();
         }
         // mpv's renderer needs the GL context, and the inhibitor the window.
@@ -943,19 +1041,19 @@ impl App {
     }
 }
 
-/// Opens the page with the newest release in the browser.
-fn open_release_page() {
+/// Opens a web page in the browser.
+fn open_page(address: &str) {
     let mut command = if cfg!(windows) {
         let mut command = std::process::Command::new("rundll32.exe");
         command.arg("url.dll,FileProtocolHandler");
         command
     } else {
-        std::process::Command::new("xdg-open")
+        std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
     };
-    run(command.arg(RELEASE_PAGE));
+    run(command.arg(address));
 }
 
-/// Shows a saved file in Explorer. There's no such standard on Linux, where the
+/// Shows a saved file in Explorer or the Finder. There's no such standard on Linux, where the
 /// message with its path has to do.
 fn show_file(path: &std::path::Path) {
     #[cfg(windows)]
@@ -964,7 +1062,9 @@ fn show_file(path: &std::path::Path) {
         // Explorer has its own rules for quotes.
         run(std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())));
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    run(std::process::Command::new("open").arg("-R").arg(path));
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = path;
 }
 

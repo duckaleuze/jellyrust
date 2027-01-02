@@ -1,4 +1,4 @@
-# Builds and tests the AppImages, plain programs and Windows versions. A version tag also publishes them.
+# Builds and tests the AppImages, plain programs and Windows and Mac versions. A version tag also publishes them.
 name: Release
 
 on:
@@ -73,7 +73,7 @@ jobs:
       - name: Open the window
         run: |
           export XDG_CONFIG_HOME=/tmp/config XDG_CACHE_HOME=/tmp/cache XDG_RUNTIME_DIR=/tmp JELLYRUST_E2E=/tmp/script
-          printf 'wait 2000\nclick 640 301\ntext media.example.com\nwait 500\nquit\n' > /tmp/script
+          printf 'wait 2000\nclick 640 370\ntext media.example.com\nwait 500\nquit\n' > /tmp/script
           cargo build --release --locked --features e2e --target-dir target/e2e
           timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/e2e/release/jellyrust | tee /tmp/log
           grep "first frame" /tmp/log
@@ -110,7 +110,7 @@ jobs:
             tar -xzf dist/Jellyrust-*-musl.tar.gz -C /tmp/plain --strip-components=1
             /tmp/plain/jellyrust --version
             export XDG_CONFIG_HOME=/tmp/config XDG_CACHE_HOME=/tmp/cache XDG_RUNTIME_DIR=/tmp JELLYRUST_E2E=/tmp/script
-            printf "wait 2000\nclick 640 301\ntext media.example.com\nwait 500\nquit\n" > /tmp/script
+            printf "wait 2000\nclick 640 370\ntext media.example.com\nwait 500\nquit\n" > /tmp/script
             cargo build --release --locked --features e2e --target-dir target/e2e
             timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" target/e2e/release/jellyrust | tee /tmp/log
             grep "first frame" /tmp/log'
@@ -128,12 +128,8 @@ jobs:
         include:
           - arch: x86_64
             runner: windows-2025
-            mesa: mesa-llvmpipe-x64-26.3.3.7z
-            sum: 4c4480b7378bc82658dcc7c78a8e0a2cff74490f7738e06771678b3f897fae47
           - arch: arm64
             runner: windows-11-arm
-            mesa: mesa-llvmpipe-arm64-26.3.3.7z
-            sum: 90145336fa754b454938318b8f2d9f58cc121ec7f27eed25eb4da387bad26ca8
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
@@ -159,18 +155,13 @@ jobs:
           /c/Windows/System32/tar.exe -xf dist/*.zip -C plain
           ls -l plain/*
           plain/*/jellyrust.exe --version | grep "^jellyrust "
-      # The runners have no graphics card, so this needs a software version of OpenGL.
+      # The runners have no graphics card, but Windows comes with a software version of
+      # Direct3D.
       - name: Open the window
-        env:
-          MESA: ${{ matrix.mesa }}
-          SUM: ${{ matrix.sum }}
         run: |
-          curl -fsSLO "https://github.com/mmozeiko/build-mesa/releases/download/26.3.3/$MESA"
-          echo "$SUM  $MESA" | sha256sum -c
           cargo build --release --locked --features e2e --target-dir target/e2e
-          7z x -y -otarget/e2e/release "$MESA" >/dev/null
           cp target/mpv/libmpv-2.dll target/e2e/release/
-          printf 'wait 2000\nclick 640 301\ntext media.example.com\nwait 500\nshot window.ppm\nwait 500\nquit\n' > script
+          printf 'wait 2000\nclick 640 370\ntext media.example.com\nwait 500\nshot window.ppm\nwait 500\nquit\n' > script
           JELLYRUST_E2E=script timeout 120 target/e2e/release/jellyrust.exe 2>&1 | tee log
           grep "first frame" log
           test -s window.ppm
@@ -185,9 +176,51 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # Only for Macs with Apple silicon.
+  macos:
+    name: macos, arm64
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      RUST: 1.101.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST" && rustc -vV
+      - name: Build the zip file
+        run: ./macos.sh
+      - name: Test
+        run: cargo test --release --locked
+      - name: Run what was built
+        run: |
+          mkdir plain
+          ditto -x -k dist/*.zip plain
+          codesign --verify --deep --strict plain/*/Jellyrust.app
+          plain/*/Jellyrust.app/Contents/MacOS/jellyrust --version | grep "^jellyrust "
+      - name: Open the window
+        run: |
+          cargo build --release --locked --features e2e --target-dir target/e2e
+          printf 'wait 2000\nclick 640 370\ntext media.example.com\nwait 500\nshot window-macos.ppm\nwait 500\nquit\n' > script
+          JELLYRUST_E2E=script target/e2e/release/jellyrust > log 2>&1 & app=$!
+          ( sleep 120; kill -9 $app 2>/dev/null ) &
+          wait $app; cat log
+          grep "first frame" log
+          test -s window-macos.ppm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screenshot-macos
+          path: window-macos.ppm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64
+          path: dist/
+          if-no-files-found: error
+
   publish:
     if: github.ref_type == 'tag'
-    needs: [build, alpine, windows]
+    needs: [build, alpine, windows, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -198,7 +231,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - run: rm -f dist/window.ppm && cd dist && sha256sum -c ./*.sha256
+      - run: rm -f dist/*.ppm && cd dist && sha256sum -c ./*.sha256
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -226,6 +259,8 @@ jobs:
             echo
             echo "**Windows:** download the \`windows\` zip file below, extract it and open \`jellyrust.exe\`. Use \`x86_64\` for normal PCs and \`arm64\` for ARM ones, like those with a Snapdragon. Windows may warn that it doesn't know the program: choose **More info**, then **Run anyway**."
             echo
+            echo "**Mac with Apple silicon (M1 or newer):** download the \`macos\` zip file below, open it and move Jellyrust to your Applications folder. The first time, macOS says it can't verify the app: go to **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. If it asks about your local network, choose **Allow**."
+            echo
             echo "**Linux:** install, or update with the same command:"
             echo
             echo "    curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh"
@@ -233,7 +268,7 @@ jobs:
             echo "On Linux, playing video needs [mpv's library](https://github.com/$GITHUB_REPOSITORY#mpv)."
             echo
             echo "> [!IMPORTANT]"
-            echo "> **The Windows and ARM versions need testing.** They pass automatic tests, but have hardly been used on real devices yet. If you run one, please [open an issue](https://github.com/$GITHUB_REPOSITORY/issues) and say whether it works, even if everything is fine."
+            echo "> **The Mac and ARM versions need testing.** They pass automatic tests, but have hardly been used on real devices yet. If you run one, please [open an issue](https://github.com/$GITHUB_REPOSITORY/issues) and say whether it works, even if everything is fine."
             echo
             echo "**SHA-256**"
             echo

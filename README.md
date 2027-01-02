@@ -1,11 +1,11 @@
-<img src="assets/icon-papirus.svg" width="112" alt="Jellyrust icon">
+<img src="assets/jellyrust.svg" width="112" alt="Jellyrust icon">
 
 # Jellyrust
 
-A fast, native Jellyfin client for Linux and Windows, written in Rust with
+A fast, native Jellyfin client for Linux, Windows and Mac, written in Rust with
 [egui](https://github.com/emilk/egui) and [libmpv](https://mpv.io). There is no
-embedded browser: the interface is drawn with OpenGL, and mpv renders video
-directly into the same window.
+embedded browser: the interface is drawn with OpenGL, or Direct3D on Windows, and
+mpv renders video directly into the same window.
 
 ![Home page with Continue watching, and rows of movie posters](assets/screenshots/home.webp)
 
@@ -18,9 +18,10 @@ directly into the same window.
 | **Linux** | [Run the install script](#linux), or get the [AppImage](#other-ways-to-install-on-linux) |
 | **Alpine Linux** | [Run the install script](#linux) too, after `doas apk add curl libgcc mpv-libs` |
 | **Windows** 10 or newer | [Download the zip file](#windows) |
+| **Mac** with Apple silicon, macOS 12 or newer | [Download the zip file](#mac) |
 
-There are versions for normal PCs (Intel and AMD) and 64-bit ARM. The Windows and ARM versions are new and
-[need testing](#help-test-windows-and-arm).
+On Linux and Windows there are versions for normal PCs (Intel and AMD) and 64-bit ARM. The Mac and ARM
+versions are new and [need testing](#help-test-mac-and-arm).
 
 ### Linux
 
@@ -56,9 +57,21 @@ drivers and codecs.
 Windows may say that it "protected your PC", because it doesn't know the program yet. Choose
 **More info**, then **Run anyway**.
 
-Everything is included, mpv too. To update, download the new version and replace the folder. It needs a
-graphics driver with OpenGL; on ARM, that may mean installing Microsoft's
-[OpenGL Compatibility Pack](https://apps.microsoft.com/detail/9nqpsl29bfff).
+Everything is included, mpv too. To update, download the new version and replace the folder.
+
+### Mac
+
+Only for Macs with Apple silicon (M1 or newer).
+
+1. Get the `macos` zip file from the [latest release](https://github.com/duckaleuze/jellyrust/releases/latest),
+   open it and move Jellyrust to your Applications folder.
+2. Open it. macOS will say that it can't verify Jellyrust, because the app isn't registered with Apple.
+   Go to **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. You only have to
+   do this once per version. Before macOS 15, right-click the app and choose **Open** instead.
+3. If macOS asks whether Jellyrust may find devices on your local network, choose **Allow**. Otherwise it
+   can't reach a server at home.
+
+Everything is included, mpv too. To update, replace the app with the new one.
 
 ### Other ways to install on Linux
 
@@ -100,7 +113,8 @@ They show [Blender's free films](#credits-and-license).
 - Continue watching, Next up and recent additions
 - Movies and shows with search, sorting, and watched and favorite toggles
 - Sign in with your password or [Quick Connect](https://jellyfin.org/docs/general/server/quick-connect/)
-- 24 themes, including Catppuccin, Tokyo Night, Dracula, Gruvbox, Rosé Pine and Nord
+- 24 themes, including Catppuccin, Tokyo Night, Dracula, Gruvbox, Rosé Pine and Nord, with any accent
+  color, and round or square corners
 
 **Player**
 
@@ -141,7 +155,7 @@ Music, live TV, books and photos aren't supported.
 ## Something wrong?
 
 1. Use Jellyrust until the problem happens. If it crashed, just open it again.
-2. Open the settings menu, at the top right, and choose **Save report**. It writes a text file to your
+2. Open the settings, at the bottom left, go to **About** and choose **Save report**. It writes a text file to your
    downloads folder.
 3. [Open an issue](https://github.com/duckaleuze/jellyrust/issues), say what happened and attach the file.
 
@@ -149,7 +163,7 @@ The report has memory and processor use, your system and graphics card, how the 
 recent problems and the last crash. Addresses, user names, titles and sign-in tokens are left out. Have a
 look before sharing it; Jellyrust never sends it by itself.
 
-### Help test Windows and ARM
+### Help test Mac and ARM
 
 Both pass automatic tests, but have hardly been used on real devices. If you run one, please
 [open an issue](https://github.com/duckaleuze/jellyrust/issues) and say whether it works, even if
@@ -159,7 +173,6 @@ report saved after watching something for a few minutes.
 ### Known limits
 
 - On Linux, the screen is kept awake during playback on Wayland, but not on X11.
-- On Windows, decoded video may be copied through system memory, so it can use more CPU than on Linux.
 
 ## Benchmarks
 
@@ -200,24 +213,24 @@ Compared with the official [Jellyfin Desktop](https://github.com/jellyfin/jellyf
   screen, decoded on worker threads and cached on disk (up to 256 MB).
 - Libraries load a page at a time, and only visible rows are laid out.
 - Video is drawn once per video frame, without copies through system memory on
-  Wayland with VA-API.
+  Windows, and on Wayland with VA-API.
 - mpv and its 200 or so libraries are loaded for the first video, and the player
   is freed 10 seconds after the last one.
 - Freed memory goes back to the system right away. See `src/memory.rs`.
 
-Most of what's left on the home page belongs to the OpenGL driver.
+Most of what's left on the home page belongs to the graphics driver.
 
 </details>
 
 ## Privacy and security
 
 - Jellyrust only talks to your server, and once a day to GitHub, to ask for the newest version number.
-  Nothing about you or your server is sent. To turn that off, uncheck **Tell me about new versions** in the
-  settings menu.
+  Nothing about you or your server is sent. To turn that off, turn off **Tell me about new versions** in the
+  settings, under **About**.
 - The password is never stored. The access token is kept in
   `~/.config/jellyrust/config.json`, readable only by your user (mode 0600) but
   not encrypted. On Windows it's in `%APPDATA%\jellyrust`, inside your user
-  profile. Signing out revokes it on the server.
+  profile, and on a Mac in `~/Library/Application Support/jellyrust`. Signing out revokes it on the server.
 - TLS certificates are always verified, for both the API and video. To use a
   private certificate authority, add it to the system's trust store.
 - Addresses without a scheme use HTTPS unless they're on the local network, and
@@ -233,7 +246,7 @@ Most of what's left on the home page belongs to the OpenGL driver.
 
 ## Build
 
-Building needs Rust 1.92 or newer and a C compiler:
+Building needs Rust 1.95 or newer and a C compiler:
 
 | | |
 | --- | --- |
@@ -251,7 +264,9 @@ Then, in the source code:
 On Windows, install [Rust](https://rustup.rs) and [Git](https://git-scm.com), and run `./windows.sh` in
 Git Bash. It makes the zip file.
 
-Add `--features accessibility` to cargo for screen reader support.
+On a Mac, install [Rust](https://rustup.rs) and Xcode, and run `./macos.sh`, which makes the zip file.
+
+On Linux, add `--features accessibility` to cargo for screen reader support.
 
 ### Development
 
@@ -278,6 +293,9 @@ The Jellyfin logo in the benchmark charts belongs to the
 [Jellyfin project](https://github.com/jellyfin/jellyfin-ux) and is licensed under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Jellyrust isn't
 affiliated with Jellyfin.
+
+The text is in [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic), licensed under the
+[SIL Open Font License](assets/fonts/OFL.txt).
 
 The screenshots show films by the [Blender Foundation](https://studio.blender.org/films/), cropped and
 resized: Big Buck Bunny, Sintel, Tears of Steel and Caminandes

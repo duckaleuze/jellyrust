@@ -20,7 +20,7 @@ struct MemoryCounters {
     pagefile: usize,
     peak_pagefile: usize,
     private_usage: usize,
-    // Only since Windows 10 22H2. This is the number Task Manager shows.
+    // Only since Windows 10 22H2.
     private_working_set: usize,
     shared_commit: u64,
 }
@@ -73,6 +73,55 @@ unsafe extern "system" {
 #[link(name = "ntdll")]
 unsafe extern "system" {
     fn RtlGetVersion(info: *mut VersionInfo) -> i32;
+    fn NtQuerySystemInformation(class: u32, data: *mut c_void, size: u32, needed: *mut u32) -> i32;
+}
+
+/// The leading fields of `SYSTEM_PROCESS_INFORMATION`, as far as they're needed. They're
+/// the same in all 64-bit versions of Windows since Vista.
+#[repr(C)]
+struct Process {
+    /// How far away the next one is, or 0.
+    next: u32,
+    threads: u32,
+    private_working_set: u64,
+    unused: [u64; 8],
+    id: usize,
+}
+
+/// What Task Manager shows, for versions of Windows that don't offer it directly. They
+/// only have a list of everything that's running.
+fn private_working_set() -> Option<usize> {
+    const PROCESSES: u32 = 5;
+    const TOO_SMALL: i32 = 0xC000_0004_u32.cast_signed();
+    let mut list: Vec<u64> = Vec::new();
+    let mut needed = 256 * 1024;
+    // The list can grow in between.
+    for _ in 0..5 {
+        list = vec![0; needed as usize / 8 + 8 * 1024];
+        let size = (list.len() * 8) as u32;
+        // SAFETY: `list` is valid for writing that much.
+        match unsafe { NtQuerySystemInformation(PROCESSES, list.as_mut_ptr().cast(), size, &raw mut needed) } {
+            TOO_SMALL => {}
+            0.. => break,
+            _ => return None,
+        }
+    }
+    let mut at = 0;
+    loop {
+        if at + size_of::<Process>() > list.len() * 8 {
+            return None;
+        }
+        // SAFETY: It's inside the list, where Windows has put one of these. They're
+        // aligned to 8 bytes.
+        let process = unsafe { &*list.as_ptr().cast::<u8>().add(at).cast::<Process>() };
+        if process.id == std::process::id() as usize {
+            return Some(process.private_working_set as usize).filter(|size| *size > 0);
+        }
+        if process.next == 0 {
+            return None;
+        }
+        at += process.next as usize;
+    }
 }
 
 pub fn memory() -> Memory {
@@ -82,11 +131,10 @@ pub fn memory() -> Memory {
         let mut counters = MemoryCounters { size, ..Default::default() };
         // SAFETY: `counters` is valid for writing `size` bytes.
         if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size) } != 0 {
-            let private = if counters.private_working_set > 0 {
-                counters.private_working_set
-            } else {
-                counters.private_usage.min(counters.working_set)
-            };
+            let private = Some(counters.private_working_set)
+                .filter(|size| *size > 0)
+                .or_else(private_working_set)
+                .unwrap_or(counters.private_usage.min(counters.working_set));
             return Memory { private: private as u64, total: counters.working_set as u64 };
         }
     }

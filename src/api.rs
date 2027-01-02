@@ -454,11 +454,12 @@ fn build_agent() -> Agent {
 }
 
 fn device_name() -> String {
-    let name = if cfg!(windows) {
-        std::env::var("COMPUTERNAME").unwrap_or_default()
-    } else {
-        std::fs::read_to_string("/etc/hostname").unwrap_or_default()
-    };
+    #[cfg(windows)]
+    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    let name = crate::report::fact(c"kern.hostname").trim_end_matches(".local").to_owned();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let name = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
     let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(64).collect();
     if name.is_empty() { std::env::consts::OS.into() } else { name }
 }

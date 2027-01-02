@@ -1,40 +1,59 @@
+use super::icons;
 use crate::api::is_insecure_remote;
 use crate::app::{Action, LoginForm};
 use crate::theme;
-use eframe::egui::{self, Button, CentralPanel, Frame, Key, Margin, RichText, TextEdit, vec2};
+use egui::{self, Button, CentralPanel, Frame, Key, Margin, Rect, RichText, Sense, TextEdit, vec2};
 
 pub fn login(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
-    CentralPanel::default().frame(Frame::new().fill(theme::get().bg)).show(ui, |ui| {
-        let width = 340.0_f32.min(ui.available_width() - 32.0);
+    let c = theme::get();
+    CentralPanel::default().frame(Frame::new().fill(c.chrome)).show(ui, |ui| {
+        let width = 380.0_f32.min(ui.available_width() - 24.0);
         let side = (ui.available_width() - width) / 2.0;
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.add_space((ui.clip_rect().height() / 2.0 - 230.0).max(24.0));
+            ui.add_space((ui.clip_rect().height() / 2.0 - 260.0).max(16.0));
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
                 ui.add_space(side);
-                ui.vertical(|ui| {
-                    ui.set_width(width);
-                    if form.quick.is_some() {
-                        quick_connect(ui, form, actions);
-                    } else {
-                        fields(ui, form, actions);
-                    }
+                let card = Frame::new().fill(c.bg).corner_radius(c.radius(12.0)).inner_margin(28);
+                card.show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 7.0);
+                        ui.set_width(width - 56.0);
+                        let (top, _) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::hover());
+                        icons::logo(ui, Rect::from_center_size(top.center(), vec2(76.0, 76.0)));
+                        ui.add_space(6.0);
+                        if form.quick.is_some() {
+                            quick_connect(ui, form, actions);
+                        } else {
+                            fields(ui, form, actions);
+                        }
+                    });
                 });
             });
+            ui.add_space(16.0);
         });
     });
 }
 
+/// The title and what to do, in the middle.
+fn title(ui: &mut egui::Ui, title: &str, text: &str) {
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(title).size(24.0));
+        ui.label(RichText::new(text).color(theme::get().muted));
+    });
+    ui.add_space(10.0);
+}
+
 fn quick_connect(ui: &mut egui::Ui, form: &LoginForm, actions: &mut Vec<Action>) {
-    ui.label(RichText::new("Quick Connect").size(32.0).strong());
-    ui.add_space(12.0);
+    title(
+        ui,
+        "Quick Connect",
+        "On a device that's already signed in to Jellyfin, open the user menu, choose Quick Connect and enter this code:",
+    );
     match form.quick.as_ref().and_then(|quick| quick.code.as_deref()) {
         Some(code) => {
-            ui.label(
-                "On a device that's already signed in to Jellyfin, open the user menu, choose Quick Connect and \
-                 enter this code:",
-            );
             ui.add_space(12.0);
-            let text = RichText::new(code).size(46.0).strong().color(theme::get().accent);
+            let text = RichText::new(code).size(44.0).color(theme::get().accent);
             ui.vertical_centered(|ui| ui.add(egui::Label::new(text).selectable(true)));
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -47,16 +66,14 @@ fn quick_connect(ui: &mut egui::Ui, form: &LoginForm, actions: &mut Vec<Action>)
         }
     }
     ui.add_space(16.0);
-    let cancel = Button::new("Cancel").min_size(vec2(ui.available_width(), 42.0));
+    let cancel = Button::new("Cancel").min_size(vec2(ui.available_width(), 36.0));
     if ui.vertical_centered(|ui| ui.add(cancel)).inner.clicked() {
         actions.push(Action::CancelQuickConnect);
     }
 }
 
 fn fields(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
-    ui.label(RichText::new("Jellyrust").size(32.0).strong());
-    ui.label(RichText::new("Sign in to your Jellyfin server").color(theme::get().muted));
-    ui.add_space(18.0);
+    title(ui, "Jellyrust", "Sign in to your Jellyfin server");
 
     let was_empty = form.server.is_empty();
     let enabled = !form.busy;
@@ -69,7 +86,7 @@ fn fields(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
                     .password(secret)
                     .hint_text(hint)
                     .desired_width(f32::INFINITY)
-                    .margin(Margin::symmetric(12, 10));
+                    .margin(Margin::symmetric(11, 8));
                 let response = ui.add(edit).labelled_by(label.id);
                 submit |= response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 ui.add_space(4.0);
@@ -98,15 +115,15 @@ fn fields(ui: &mut egui::Ui, form: &mut LoginForm, actions: &mut Vec<Action>) {
 
     let complete = !form.server.trim().is_empty() && !form.user.trim().is_empty();
     let label = if form.busy { "Signing in…" } else { "Sign in" };
-    let text = RichText::new(label).color(theme::get().on_accent).strong();
-    let button = Button::new(text).fill(theme::get().accent).min_size(vec2(ui.available_width(), 42.0));
+    let text = RichText::new(label).color(theme::get().on_accent);
+    let button = Button::new(text).fill(theme::get().accent).min_size(vec2(ui.available_width(), 36.0));
     let clicked = ui.vertical_centered(|ui| ui.add_enabled(enabled && complete, button)).inner.clicked();
     if (clicked || submit) && enabled && complete {
         actions.push(Action::SignIn);
     }
 
     let hint = "Sign in with a code instead of a password";
-    let button = Button::new("Use Quick Connect").min_size(vec2(ui.available_width(), 42.0));
+    let button = Button::new("Use Quick Connect").min_size(vec2(ui.available_width(), 36.0));
     let can_ask = enabled && !form.server.trim().is_empty();
     let response = ui.vertical_centered(|ui| ui.add_enabled(can_ask, button)).inner;
     if response.on_hover_text(hint).clicked() {

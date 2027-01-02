@@ -3,7 +3,7 @@
 
 use crate::api::{Api, ImageKind, ImageRef, is_safe_id};
 use crate::config;
-use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};
+use egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
@@ -95,6 +95,11 @@ impl Images {
         queue.api = api;
         queue.wanted.clear();
         drop(queue);
+        self.forget();
+    }
+
+    /// Forgets all textures. Those in view are loaded again.
+    pub fn forget(&mut self) {
         self.slots.clear();
         self.bytes = 0;
     }

@@ -5,7 +5,6 @@ use crate::api::{
     UserData,
 };
 use crate::config::Session;
-use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};

@@ -6,14 +6,13 @@ use crate::api::{
 use crate::config::Config;
 use crate::mpv::{Event, Mpv, Value};
 use crate::net::{Net, Res};
-use crate::ui::{self, BITRATES, icon_button, icons::Icon, text_line};
+use crate::ui::{self, BITRATES, icon_button_with, icons::Icon, text_line};
 use crate::{report, theme};
-use eframe::egui::{
-    self, Align, Color32, CursorIcon, Key, Layout, Modifiers, Popup, PopupCloseBehavior, Rect, RichText, Sense,
-    Spinner, Ui, UiBuilder, ViewportCommand, pos2, vec2,
+use egui::{
+    self, Align, Button, Color32, CursorIcon, Key, Layout, Modifiers, Popup, PopupCloseBehavior, Rect, Response,
+    RichText, Sense, Shape, Spinner, Stroke, StrokeKind, Ui, UiBuilder, ViewportCommand, containers::menu::MenuConfig,
+    containers::menu::SubMenuButton, pos2, vec2,
 };
-use eframe::egui_glow::CallbackFn;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -35,6 +34,13 @@ const PREVIEW_WIDTH: f32 = 240.0;
 const DELAY_STEP: f64 = 0.1;
 const MAX_DELAY: f64 = 60.0;
 const REPORT_INTERVAL: Duration = Duration::from_secs(10);
+/// Between the controls and the edge of the window.
+const EDGE: f32 = 16.0;
+const BAR_HEIGHT: f32 = 96.0;
+/// Of everything on top of the video.
+const OPACITY: f32 = 0.93;
+/// Narrower than this, there's no room for the volume slider.
+const NARROW: f32 = 600.0;
 
 /// What the app should do after the player has run.
 pub enum Outcome {
@@ -107,7 +113,8 @@ pub struct Player {
     /// A short message, and when it disappears on its own.
     notice: Option<(String, Option<Instant>)>,
     last_activity: Instant,
-    subtitles_raised: bool,
+    /// Where subtitles are, in percent from the top. mpv's own may be different before it's set.
+    subtitles_at: Option<u32>,
     dragging: Option<f32>,
 
     segments: Vec<Segment>,
@@ -152,7 +159,7 @@ impl Player {
             report_now: false,
             notice: None,
             last_activity: now,
-            subtitles_raised: false,
+            subtitles_at: None,
             dragging: None,
             segments: Vec::new(),
             in_segment: None,
@@ -228,6 +235,13 @@ impl Player {
         self.options.audio_index = self.audio;
         self.options.subtitle_index = Some(self.subtitle.unwrap_or(-1));
         self.request_stream(net);
+    }
+
+    /// Continues where it was, with a new mpv and nothing left on the graphics card.
+    #[cfg(windows)]
+    pub fn restart_after_loss(&mut self, net: &Net, mpv: &Mpv) {
+        self.sheet = None;
+        self.restart(net, mpv);
     }
 
     pub fn on_stream(
@@ -601,11 +615,11 @@ impl Player {
             SegmentKind::Commercial => "Skip ad",
             SegmentKind::Preview => "Skip preview",
         };
-        let size = vec2(150.0, 42.0);
-        let rect = Rect::from_min_size(screen.max - vec2(26.0, 104.0) - size, size);
-        let text = RichText::new(label).size(16.0).color(theme::ON_DARK);
-        let button = egui::Button::new(text).fill(Color32::from_black_alpha(200));
-        let button = button.stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(90)));
+        let c = theme::player();
+        let size = vec2(136.0, 38.0);
+        let rect = Rect::from_min_size(screen.max - vec2(EDGE, EDGE + BAR_HEIGHT + 12.0) - size, size);
+        let button = Button::new(RichText::new(label).size(15.0)).fill(c.bg.gamma_multiply(OPACITY));
+        let button = button.stroke(Stroke::new(1.0, c.text.gamma_multiply(0.35)));
         if ui.put(rect, button).clicked() {
             self.skip(mpv, outcome);
         }
@@ -623,17 +637,14 @@ impl Player {
 
     pub fn ui(&mut self, ui: &mut Ui, mpv: &Mpv, net: &Net, config: &mut Config) -> Outcome {
         let ctx = ui.ctx().clone();
+        // Light themes are too bright next to a video.
+        *ui.visuals_mut() = theme::player().visuals();
         let screen = ui.max_rect();
         let fullscreen = ui.input(|i| i.viewport().fullscreen == Some(true));
         let surface = ui.interact(screen, ui.scope_id().with("video"), Sense::click());
 
         if self.stream.is_some() {
-            let renderer = mpv.renderer();
-            let draw = CallbackFn::new(move |info, _| {
-                let [width, height] = info.screen_size_px;
-                renderer.draw(width.cast_signed(), height.cast_signed());
-            });
-            ui.painter().add(egui::PaintCallback { rect: screen, callback: Arc::new(draw) });
+            ui.painter().add(egui::PaintCallback { rect: screen, callback: mpv.renderer().callback() });
         } else {
             ui.painter().rect_filled(screen, 0, Color32::BLACK);
         }
@@ -678,8 +689,10 @@ impl Player {
         let idle = self.last_activity.elapsed();
         let visible = self.paused || self.phase == Phase::Opening || idle < CONTROLS_TIMEOUT;
         // Keep subtitles clear of the controls.
-        if visible != self.subtitles_raised && mpv.set("sub-pos", if visible { "86" } else { "100" }).is_ok() {
-            self.subtitles_raised = visible;
+        let covered = if visible { (EDGE + BAR_HEIGHT + 8.0) / screen.height().max(1.0) } else { 0.0 };
+        let at = (100.0 * (1.0 - covered.min(0.5))) as u32;
+        if self.subtitles_at != Some(at) && mpv.set("sub-pos", &at.to_string()).is_ok() {
+            self.subtitles_at = Some(at);
         }
         let opacity = ctx.animate_bool(ui.scope_id().with("controls"), visible);
         if visible && !self.paused {
@@ -710,11 +723,12 @@ impl Player {
             };
             ui.ctx().request_repaint_after(left);
         }
-        let galley = ui.painter().layout_no_wrap(text, theme::font(15.0), theme::ON_DARK);
+        let c = theme::player();
+        let galley = ui.painter().layout_no_wrap(text, theme::font(14.0), c.text);
         let center = pos2(screen.center().x, screen.top() + 84.0);
         let pill = Rect::from_center_size(center, galley.size() + vec2(28.0, 16.0));
-        ui.painter().rect_filled(pill, theme::RADIUS, Color32::from_black_alpha(200));
-        ui.painter().galley(center - galley.size() / 2.0, galley, theme::ON_DARK);
+        ui.painter().rect_filled(pill, c.radius(8.0), c.bg.gamma_multiply(OPACITY));
+        ui.painter().galley(center - galley.size() / 2.0, galley, c.text);
     }
 
     fn keyboard(
@@ -803,87 +817,97 @@ impl Player {
         config: &mut Config,
         outcome: &mut Outcome,
     ) {
-        // Always on top of the video or black, so light themes need light text here too.
-        ui.visuals_mut().override_text_color = Some(theme::ON_DARK);
-        let shade = Color32::from_black_alpha(190);
-        let top = screen.with_max_y(screen.top() + 110.0);
-        let bottom = screen.with_min_y(screen.bottom() - 150.0);
-        ui::vertical_gradient(ui.painter(), top, shade, Color32::TRANSPARENT);
-        ui::vertical_gradient(ui.painter(), bottom, Color32::TRANSPARENT, shade);
+        let c = theme::player();
+        self.title(ui, screen, outcome);
 
-        // Title
-        let bar = Rect::from_min_max(screen.min + vec2(16.0, 14.0), pos2(screen.right() - 16.0, screen.top() + 58.0));
-        ui.scope_builder(UiBuilder::new().max_rect(bar).layout(Layout::left_to_right(Align::Center)), |ui| {
-            if icon_button(ui, Icon::Back, 20.0, "Back").clicked() {
-                *outcome = Outcome::Close;
-            }
-            let (title, subtitle) = match &self.item.series_name {
-                Some(series) => {
-                    let code = self.item.episode_code().map(|c| format!("{c} · ")).unwrap_or_default();
-                    (series.as_str(), format!("{code}{}", self.item.name))
-                }
-                None => (self.item.name.as_str(), String::new()),
-            };
-            let at = pos2(ui.cursor().left() + 4.0, bar.center().y);
-            let width = bar.right() - at.x;
-            if subtitle.is_empty() {
-                text_line(ui.painter(), at - vec2(0.0, 12.0), title, 18.0, theme::ON_DARK, width);
-            } else {
-                text_line(ui.painter(), at - vec2(0.0, 20.0), title, 17.0, theme::ON_DARK, width);
-                text_line(ui.painter(), at + vec2(0.0, 2.0), &subtitle, 14.0, theme::ON_DARK_MUTED, width);
-            }
-        });
-
-        // Seek bar
-        let track = Rect::from_min_max(
-            pos2(screen.left() + 26.0, screen.bottom() - 88.0),
-            pos2(screen.right() - 26.0, screen.bottom() - 64.0),
+        let bar = Rect::from_min_max(
+            pos2(screen.left() + EDGE, screen.bottom() - EDGE - BAR_HEIGHT),
+            screen.max - vec2(EDGE, EDGE),
         );
+        // Keeps clicks next to the buttons from pausing.
+        ui.interact(bar, ui.scope_id().with("bar"), Sense::click_and_drag());
+        ui.painter().rect_filled(bar, c.radius(12.0), c.bg.gamma_multiply(OPACITY));
+        ui.painter().rect_stroke(bar, c.radius(12.0), Stroke::new(1.0, c.line), StrokeKind::Inside);
+
+        let track = Rect::from_min_size(bar.min + vec2(EDGE, 11.0), vec2(bar.width() - EDGE * 2.0, 24.0));
         self.seek_bar(ui, track, mpv, net);
 
-        // Buttons
-        let row = Rect::from_min_max(pos2(screen.left() + 16.0, screen.bottom() - 60.0), screen.max - vec2(16.0, 12.0));
+        let row = Rect::from_min_max(pos2(track.left(), bar.bottom() - 58.0), bar.max - vec2(EDGE, 16.0));
         ui.scope_builder(UiBuilder::new().max_rect(row).layout(Layout::left_to_right(Align::Center)), |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = 8.0;
             if let Some(previous) = &self.previous
-                && icon_button(ui, Icon::Previous, 20.0, "Previous episode").clicked()
+                && button(ui, Icon::Previous, "Previous episode").clicked()
             {
                 *outcome = Outcome::Play(Box::new(previous.clone()));
             }
             let (icon, label) = if self.paused { (Icon::Play, "Play") } else { (Icon::Pause, "Pause") };
-            if icon_button(ui, icon, 24.0, label).clicked() {
+            let colors = [c.on_accent, c.on_accent];
+            if icon_button_with(ui, icon, vec2(40.0, 34.0), label, colors, c.accent).clicked() {
                 self.toggle_pause(mpv);
             }
             if let Some(next) = &self.next
-                && icon_button(ui, Icon::Next, 20.0, "Next episode").clicked()
+                && button(ui, Icon::Next, "Next episode").clicked()
             {
                 *outcome = Outcome::Play(Box::new(next.clone()));
             }
-            self.volume_control(ui, mpv, config);
-            ui.add_space(10.0);
+            self.volume_control(ui, screen.width() > NARROW, mpv, config);
+            ui.add_space(4.0);
             let shown = self.dragging.map_or(self.position, |f| f64::from(f) * self.duration);
-            let time = format!("{} / {}", ui::clock(shown), ui::clock(self.duration));
-            ui.label(RichText::new(time).size(14.0));
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(ui::clock(shown));
+            ui.label(RichText::new(format!("/ {}", ui::clock(self.duration))).color(c.muted));
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = 8.0;
                 let (icon, label) = if fullscreen {
                     (Icon::ExitFullscreen, "Exit full screen")
                 } else {
                     (Icon::Fullscreen, "Full screen")
                 };
-                if icon_button(ui, icon, 20.0, label).clicked() {
+                if button(ui, icon, label).clicked() {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
                 }
-                self.menus(ui, mpv, net, config);
+                self.menus(ui, bar, mpv, net, config);
             });
         });
     }
 
-    fn volume_control(&mut self, ui: &mut Ui, mpv: &Mpv, config: &mut Config) {
+    /// What's playing and the way back, at the top left.
+    fn title(&self, ui: &mut Ui, screen: Rect, outcome: &mut Outcome) {
+        let c = theme::player();
+        let (title, subtitle) = match &self.item.series_name {
+            Some(series) => {
+                let code = self.item.episode_code().map(|c| format!("{c} · ")).unwrap_or_default();
+                (series.as_str(), format!("{code}{}", self.item.name))
+            }
+            None => (self.item.name.as_str(), String::new()),
+        };
+        let background = ui.painter().add(Shape::Noop);
+        let min = screen.min + vec2(EDGE, 14.0);
+        let button_rect = Rect::from_min_size(min + vec2(5.0, 5.0), vec2(30.0, 30.0));
+        ui.scope_builder(UiBuilder::new().max_rect(button_rect), |ui| {
+            if button(ui, Icon::Left, "Back").clicked() {
+                *outcome = Outcome::Close;
+            }
+        });
+        let end = screen.right() - EDGE - 16.0;
+        let at = pos2(button_rect.right() + 8.0, min.y + 10.0);
+        let mut text = text_line(ui.painter(), at, title, 15.0, c.text, end - at.x);
+        let at = pos2(text.right() + 10.0, min.y + 11.0);
+        if !subtitle.is_empty() && end - at.x > 40.0 {
+            text = text_line(ui.painter(), at, &subtitle, 13.5, c.muted, end - at.x);
+        }
+        let pill = Rect::from_min_max(min, pos2(text.right() + 16.0, min.y + 40.0));
+        ui.painter().set(background, Shape::rect_filled(pill, c.radius(10.0), c.bg.gamma_multiply(OPACITY)));
+    }
+
+    fn volume_control(&mut self, ui: &mut Ui, has_slider: bool, mpv: &Mpv, config: &mut Config) {
         let label = if self.volume > 0.0 { "Mute" } else { "Unmute" };
-        if icon_button(ui, Icon::Volume(self.volume as f32), 22.0, label).clicked() {
+        if button(ui, Icon::Volume(self.volume as f32), label).clicked() {
             self.set_volume(if self.volume > 0.0 { 0.0 } else { 100.0 }, mpv, config);
+        }
+        if !has_slider {
+            return;
         }
         let (rect, response) = ui.allocate_exact_size(vec2(90.0, 30.0), Sense::click_and_drag());
         response.widget_info(|| egui::WidgetInfo::slider(true, self.volume, "Volume"));
@@ -891,7 +915,8 @@ impl Player {
             let fraction = (pos.x - rect.left()) / rect.width();
             self.set_volume(f64::from(fraction) * 100.0, mpv, config);
         }
-        slider(ui, rect, self.volume as f32 / 100.0, None, response.hovered() || response.dragged());
+        let knob = if response.hovered() || response.dragged() { 5.5 } else { 0.0 };
+        slider(ui, rect, 4.0, self.volume as f32 / 100.0, None, knob);
         response.on_hover_cursor(CursorIcon::PointingHand);
     }
 
@@ -921,6 +946,7 @@ impl Player {
     }
 
     fn seek_bar(&mut self, ui: &mut Ui, rect: Rect, mpv: &Mpv, net: &Net) {
+        let c = theme::player();
         let response = ui.interact(rect, ui.scope_id().with("seek"), Sense::click_and_drag());
         response.widget_info(|| egui::WidgetInfo::slider(true, self.position, "Position"));
         if self.duration <= 0.0 {
@@ -938,7 +964,8 @@ impl Player {
 
         let fraction = self.dragging.unwrap_or((self.position / self.duration) as f32);
         let buffered = (self.buffered / self.duration) as f32;
-        slider(ui, rect, fraction, Some(buffered), response.hovered() || self.dragging.is_some());
+        let knob = if response.hovered() || self.dragging.is_some() { 8.5 } else { 7.5 };
+        slider(ui, rect, 5.0, fraction, Some(buffered), knob);
 
         let pointer = response.hover_pos().or(response.interact_pointer_pos());
         self.looking_ahead = pointer.is_some();
@@ -948,41 +975,29 @@ impl Player {
                 let size = size * (PREVIEW_WIDTH / size.x);
                 let half = size.x / 2.0;
                 let center = pos.x.clamp(rect.left() + half, (rect.right() - half).max(rect.left() + half));
-                let picture = Rect::from_min_size(pos2(center - half, rect.top() - 30.0 - size.y), size);
+                let picture = Rect::from_min_size(pos2(center - half, rect.top() - 53.0 - size.y), size);
                 let painter = ui.painter();
-                painter.rect_filled(picture.expand(2.0), 7, Color32::from_black_alpha(210));
-                painter.add(egui::epaint::RectShape::filled(picture, 6, Color32::WHITE).with_texture(texture, uv));
+                painter.rect_filled(picture.expand(2.0), c.radius(8.0), c.bg.gamma_multiply(OPACITY));
+                let shape = egui::epaint::RectShape::filled(picture, c.radius(6.0), Color32::WHITE);
+                painter.add(shape.with_texture(texture, uv));
             }
-            let text = ui::clock(seconds);
-            let galley = ui.painter().layout_no_wrap(text, theme::font(13.0), theme::ON_DARK);
+            let galley = ui.painter().layout_no_wrap(ui::clock(seconds), theme::font(13.0), c.text);
             let half = galley.size().x / 2.0 + 8.0;
-            let center = pos2(pos.x.clamp(rect.left() + half, rect.right() - half), rect.top() - 12.0);
+            let center = pos2(pos.x.clamp(rect.left() + half, rect.right() - half), rect.top() - 32.0);
             let bubble = Rect::from_center_size(center, galley.size() + vec2(16.0, 8.0));
-            ui.painter().rect_filled(bubble, 6, Color32::from_black_alpha(210));
-            ui.painter().galley(center - galley.size() / 2.0, galley, theme::ON_DARK);
+            ui.painter().rect_filled(bubble, c.radius(6.0), c.bg.gamma_multiply(OPACITY));
+            ui.painter().galley(center - galley.size() / 2.0, galley, c.text);
         }
     }
 
-    fn menus(&mut self, ui: &mut Ui, mpv: &Mpv, net: &Net, config: &mut Config) {
+    fn menus(&mut self, ui: &mut Ui, bar: Rect, mpv: &Mpv, net: &Net, config: &mut Config) {
         let title =
             |stream: &MediaStream| stream.display_title.clone().unwrap_or_else(|| format!("Track {}", stream.index));
-        self.settings_menu(ui, mpv, net, config);
-
-        let audio: Vec<_> = self.streams("Audio").map(|s| (s.index, title(s))).collect();
-        if audio.len() > 1 {
-            menu(ui, Icon::Audio, "Audio", |ui| {
-                for (index, label) in audio {
-                    let selected = self.audio == Some(index);
-                    if ui.selectable_label(selected, label).clicked() && !selected {
-                        self.select_audio(index, mpv, net);
-                    }
-                }
-            });
-        }
+        self.settings_menu(ui, bar, mpv, net, config);
 
         let subtitles: Vec<_> = self.streams("Subtitle").map(|s| (s.index, title(s))).collect();
         if !subtitles.is_empty() {
-            menu(ui, Icon::Subtitles, "Subtitles", |ui| {
+            menu(ui, bar, Icon::Subtitles, "Subtitles", |ui| {
                 let options = std::iter::once((None, "Off".to_owned()))
                     .chain(subtitles.into_iter().map(|(index, label)| (Some(index), label)));
                 for (index, label) in options {
@@ -993,19 +1008,29 @@ impl Player {
                 }
             });
         }
+
+        let audio: Vec<_> = self.streams("Audio").map(|s| (s.index, title(s))).collect();
+        if audio.len() > 1 {
+            menu(ui, bar, Icon::Audio, "Audio", |ui| {
+                for (index, label) in audio {
+                    let selected = self.audio == Some(index);
+                    if ui.selectable_label(selected, label).clicked() && !selected {
+                        self.select_audio(index, mpv, net);
+                    }
+                }
+            });
+        }
     }
 }
 
 impl Player {
     /// Stays open while trying things out.
-    fn settings_menu(&mut self, ui: &mut Ui, mpv: &Mpv, net: &Net, config: &mut Config) {
-        let button = icon_button(ui, Icon::Settings, 21.0, "Playback settings");
-        let popup = Popup::menu(&button).align(egui::RectAlign::TOP_END).gap(8.0);
-        popup.close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+    fn settings_menu(&mut self, ui: &mut Ui, bar: Rect, mpv: &Mpv, net: &Net, config: &mut Config) {
+        popup_button(ui, bar, Icon::Settings, "Playback settings", PopupCloseBehavior::CloseOnClickOutside, |ui| {
             ui.set_width(250.0);
             let current = config.max_bitrate;
             let label = BITRATES.iter().find(|b| b.0 == current).map_or("Custom", |b| b.1);
-            ui.menu_button(format!("Quality: {label}"), |ui| {
+            setting(ui, "Quality", label, |ui| {
                 for (bitrate, label) in BITRATES {
                     if ui.selectable_label(bitrate == current, label).clicked() && bitrate != current {
                         config.max_bitrate = bitrate;
@@ -1014,7 +1039,7 @@ impl Player {
                     }
                 }
             });
-            ui.menu_button(format!("Speed: {}x", self.speed), |ui| {
+            setting(ui, "Speed", &format!("{}x", self.speed), |ui| {
                 for speed in SPEEDS {
                     if ui.selectable_label(speed == self.speed, format!("{speed}x")).clicked() {
                         self.set_speed(speed, mpv);
@@ -1024,7 +1049,7 @@ impl Player {
             ui.separator();
             let scale = config.subtitle_scale;
             let label = SUBTITLE_SIZES.iter().find(|s| s.0 == scale).map_or("Custom", |s| s.1);
-            ui.menu_button(format!("Subtitle size: {label}"), |ui| {
+            setting(ui, "Subtitle size", label, |ui| {
                 for (size, label) in SUBTITLE_SIZES {
                     if ui.selectable_label(size == scale, label).clicked()
                         && mpv.set("sub-scale", &size.to_string()).is_ok()
@@ -1033,22 +1058,26 @@ impl Player {
                     }
                 }
             });
-            ui.horizontal(|ui| {
-                ui.add_space(ui.spacing().button_padding.x);
-                ui.label("Subtitle delay").on_hover_text("Higher if they show too early, lower if too late");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.spacing_mut().button_padding.x = 9.0;
-                    if ui.button("+").clicked() {
-                        self.set_subtitle_delay(self.subtitle_delay + DELAY_STEP, mpv);
-                    }
-                    let value = egui::Button::new(delay_text(self.subtitle_delay)).frame(false);
-                    if ui.add_sized([62.0, 34.0], value).on_hover_text("Click to reset").clicked() {
-                        self.set_subtitle_delay(0.0, mpv);
-                    }
+            setting(ui, "Subtitle delay", &delay_text(self.subtitle_delay), |ui| {
+                ui.set_width(180.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().button_padding = vec2(12.0, 6.0);
+                    ui.visuals_mut().widgets.inactive.weak_bg_fill = theme::get().button;
                     if ui.button("−").clicked() {
                         self.set_subtitle_delay(self.subtitle_delay - DELAY_STEP, mpv);
                     }
+                    let value = Button::new(delay_text(self.subtitle_delay)).frame(false);
+                    if ui.add_sized([100.0, 32.0], value).on_hover_text("Click to reset").clicked() {
+                        self.set_subtitle_delay(0.0, mpv);
+                    }
+                    if ui.button("+").clicked() {
+                        self.set_subtitle_delay(self.subtitle_delay + DELAY_STEP, mpv);
+                    }
+                });
+                let hint = "Higher if they show too early, lower if too late.";
+                // Menus would stretch every line to the full width.
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.label(RichText::new(hint).small().color(theme::get().muted));
                 });
             });
         });
@@ -1059,27 +1088,76 @@ fn delay_text(seconds: f64) -> String {
     if seconds == 0.0 { "0 s".into() } else { format!("{seconds:+.1} s") }
 }
 
-fn menu(ui: &mut Ui, icon: Icon, label: &str, content: impl FnOnce(&mut Ui)) {
-    let button = icon_button(ui, icon, 21.0, label);
-    Popup::menu(&button).align(egui::RectAlign::TOP_END).gap(8.0).show(|ui| {
+/// A button among the controls.
+fn button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
+    let c = theme::player();
+    icon_button_with(ui, icon, vec2(30.0, 30.0), label, [c.text, c.text], Color32::TRANSPARENT)
+}
+
+/// A button that opens something above the controls, and is lit up while that's open.
+fn popup_button(
+    ui: &mut Ui,
+    bar: Rect,
+    icon: Icon,
+    label: &str,
+    close: PopupCloseBehavior,
+    content: impl FnOnce(&mut Ui),
+) {
+    let background = ui.painter().add(Shape::Noop);
+    let response = button(ui, icon, label);
+    let right = if icon == Icon::Settings { bar.right() } else { response.rect.right() };
+    let popup = Popup::menu(&response).anchor(bar.with_max_x(right)).align(egui::RectAlign::TOP_END).gap(12.0);
+    if popup.close_behavior(close).show(content).is_some() {
+        let c = theme::player();
+        let fill = c.bg.lerp_to_gamma(c.accent, 0.34);
+        ui.painter().set(background, Shape::rect_filled(response.rect, c.radius(7.0), fill));
+    }
+}
+
+fn menu(ui: &mut Ui, bar: Rect, icon: Icon, label: &str, content: impl FnOnce(&mut Ui)) {
+    popup_button(ui, bar, icon, label, PopupCloseBehavior::CloseOnClick, |ui| {
         ui.set_min_width(180.0);
+        menu_style(ui);
         ui.label(RichText::new(label).small().color(theme::get().muted));
         egui::ScrollArea::vertical().max_height(360.0).show(ui, content);
     });
 }
 
-fn slider(ui: &Ui, rect: Rect, fraction: f32, buffered: Option<f32>, hot: bool) {
-    let painter = ui.painter();
-    let height = if hot { 6.0 } else { 4.0 };
+/// Menus have little room around their entries by default.
+fn menu_style(ui: &mut Ui) {
+    ui.spacing_mut().button_padding = vec2(10.0, 6.0);
+    ui.spacing_mut().item_spacing.y = 3.0;
+}
+
+/// An entry of the settings menu, with its current value, that opens the others.
+fn setting(ui: &mut Ui, name: &str, value: &str, content: impl FnOnce(&mut Ui)) {
+    menu_style(ui);
+    let value = RichText::new(value).color(theme::get().muted);
+    let button = Button::new(name).right_text((value, SubMenuButton::arrow_atom(Some(theme::get().muted))));
+    let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    SubMenuButton::from_button(button).config(config).ui(ui, |ui| {
+        ui.set_min_width(110.0);
+        menu_style(ui);
+        content(ui);
+    });
+}
+
+/// `knob` is the radius of what marks the position.
+fn slider(ui: &Ui, rect: Rect, height: f32, fraction: f32, buffered: Option<f32>, knob: f32) {
+    let (painter, c) = (ui.painter(), theme::player());
     let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), height));
     let part = |fraction: f32| bar.with_max_x(bar.left() + bar.width() * fraction.clamp(0.0, 1.0));
-    painter.rect_filled(bar, 3, Color32::from_white_alpha(50));
+    let radius = c.radius(height / 2.0);
+    painter.rect_filled(bar, radius, Color32::from_white_alpha(38));
     if let Some(buffered) = buffered {
-        painter.rect_filled(part(buffered), 3, Color32::from_white_alpha(70));
+        painter.rect_filled(part(buffered), radius, Color32::from_white_alpha(56));
     }
     let filled = part(fraction);
-    painter.rect_filled(filled, 3, theme::get().accent_on_dark);
-    painter.circle_filled(filled.right_center(), if hot { 8.0 } else { 6.0 }, theme::get().accent_on_dark);
+    painter.rect_filled(filled, radius, c.accent);
+    if knob > 0.0 {
+        painter.circle_filled(filled.right_center(), knob + 3.5, c.bg);
+        painter.circle_filled(filled.right_center(), knob, c.accent);
+    }
 }
 
 #[cfg(test)]

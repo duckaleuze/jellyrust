@@ -3,7 +3,8 @@
 //! they watch is taken out, see `scrub`.
 
 #[cfg_attr(windows, path = "windows.rs")]
-#[cfg_attr(not(windows), path = "linux.rs")]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(not(any(windows, target_os = "macos")), path = "linux.rs")]
 mod system;
 
 use crate::config;
@@ -15,6 +16,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
+#[cfg(target_os = "macos")]
+pub use system::fact;
 
 const INTERVAL: Duration = Duration::from_secs(5);
 /// An hour's worth.
@@ -230,6 +233,10 @@ pub fn version(name: &'static str, value: String) {
     });
 }
 
+pub fn get_version(name: &str) -> Option<String> {
+    lock().as_ref()?.versions.get(name).cloned()
+}
+
 /// How mpv prepares for drawing. The first messages are the interesting ones.
 pub fn renderer(text: &str) {
     with(|log| {
@@ -396,6 +403,11 @@ pub fn save(settings: &str) -> io::Result<PathBuf> {
     let path = folder.ok_or(io::ErrorKind::NotFound)?.join(format!("jellyrust-report-{}.txt", name.trim_matches('-')));
     config::write_private(&path, text.as_bytes())?;
     Ok(path)
+}
+
+#[cfg(feature = "e2e")]
+pub fn print() {
+    with(|log| println!("{}", log.write("")));
 }
 
 impl Log {

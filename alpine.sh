@@ -16,6 +16,7 @@ cargo build --release --locked
 rm -rf "$dir"
 mkdir -p "$dir/licenses" dist
 cp "$target/release/jellyrust" LICENSE assets/jellyrust.desktop assets/jellyrust.svg "$dir/"
+install -Dm644 assets/fonts/OFL.txt "$dir/licenses/NotoSans/OFL.txt"
 
 # Licences of the libraries and fonts built in.
 cargo tree --locked -e normal --prefix none --format '{p}' | sort -u | while read -r crate ver _; do

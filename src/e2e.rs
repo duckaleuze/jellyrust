@@ -3,9 +3,10 @@
 //! `JELLYRUST_E2E` names a script with one command per line:
 //! `wait MS`, `move X Y`, `click X Y`, `wheel DY`, `key NAME`, `text STRING`,
 //! `side back|forward`, `mem LABEL`,
-//! `textenv VAR`, `shot FILE.ppm`, `state`, `panic TEXT`, `crash`, `quit`.
+//! `textenv VAR`, `shot FILE.ppm`, `state`, `report`, `size W H`, `minimize on|off`,
+//! `fullscreen on|off`, `losegpu`, `panic TEXT`, `crash`, `quit`.
 
-use eframe::egui::{self, Event, Key, Modifiers, PointerButton, pos2, vec2};
+use egui::{self, Event, Key, Modifiers, PointerButton, pos2, vec2};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::VecDeque;
 use std::io::Write as _;
@@ -123,6 +124,12 @@ impl Driver {
                 });
             }
             "state" => self.dump_state = true,
+            "report" => crate::report::print(),
+            "size" => ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(numbers[0], numbers[1]))),
+            "minimize" => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(rest == "on")),
+            "fullscreen" => ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(rest == "on")),
+            #[cfg(windows)]
+            "losegpu" => LOSE_GPU.store(true, Ordering::Relaxed),
             "panic" => panic!("{rest}"),
             // SAFETY: Not at all. This tests what happens when a library crashes.
             "crash" => unsafe { std::ptr::null_mut::<u32>().write_volatile(1) },
@@ -131,6 +138,10 @@ impl Driver {
         }
     }
 }
+
+/// Makes the window believe that the graphics driver was restarted.
+#[cfg(windows)]
+pub static LOSE_GPU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Counts what Rust code has allocated, to tell live data from allocator overhead.
 struct Counting;

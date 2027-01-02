@@ -34,7 +34,8 @@ echo "$sum  target/mpv/$zip" | sha256sum -c
 cargo build --release --locked
 
 rm -rf "$dir"
-mkdir -p "$dir/licenses/mpv"
+mkdir -p "$dir/licenses/mpv" "$dir/licenses/NotoSans"
+cp assets/fonts/OFL.txt "$dir/licenses/NotoSans/"
 cp target/release/jellyrust.exe target/mpv/libmpv-2.dll "$dir/"
 cp LICENSE "$dir/LICENSE.txt"
 cp target/mpv/LICENSE.LGPL "$dir/licenses/mpv/LICENSE.LGPL.txt"

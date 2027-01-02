@@ -34,6 +34,9 @@ pub struct Config {
     pub autoplay_next: bool,
     /// The ID of one of the themes in `presets.rs`.
     pub theme: String,
+    /// Like "#e86a33". Empty for the one of the theme.
+    pub accent: String,
+    pub rounded_corners: bool,
     /// Relative to the normal size.
     pub subtitle_scale: f64,
     /// Whether to ask GitHub for new versions.
@@ -56,6 +59,8 @@ impl Default for Config {
             max_bitrate: 0,
             autoplay_next: true,
             theme: "dark".into(),
+            accent: String::new(),
+            rounded_corners: true,
             subtitle_scale: 1.0,
             check_updates: true,
             updates_checked: 0,
@@ -81,9 +86,13 @@ impl Config {
 
     /// The newer version to tell the user about, if any.
     pub fn update(&self) -> Option<&str> {
+        self.newer_version().filter(|latest| self.check_updates && *latest != self.skipped_version)
+    }
+
+    /// The newer version, even if the user doesn't want to hear about it.
+    pub fn newer_version(&self) -> Option<&str> {
         let latest = self.latest_version.as_str();
-        let wanted = self.check_updates && latest != self.skipped_version;
-        (wanted && crate::api::is_newer(latest, env!("CARGO_PKG_VERSION"))).then_some(latest)
+        crate::api::is_newer(latest, env!("CARGO_PKG_VERSION")).then_some(latest)
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -111,8 +120,13 @@ fn base_dir(env_var: &str, fallback: &str) -> PathBuf {
 }
 
 pub fn config_dir() -> PathBuf {
-    let (env_var, fallback) =
-        if cfg!(windows) { ("APPDATA", "AppData/Roaming") } else { ("XDG_CONFIG_HOME", ".config") };
+    let (env_var, fallback) = if cfg!(windows) {
+        ("APPDATA", "AppData/Roaming")
+    } else if cfg!(target_os = "macos") {
+        ("XDG_CONFIG_HOME", "Library/Application Support")
+    } else {
+        ("XDG_CONFIG_HOME", ".config")
+    };
     base_dir(env_var, fallback)
 }
 
@@ -121,8 +135,13 @@ fn config_path() -> PathBuf {
 }
 
 pub fn image_cache_dir() -> PathBuf {
-    let (env_var, fallback) =
-        if cfg!(windows) { ("LOCALAPPDATA", "AppData/Local") } else { ("XDG_CACHE_HOME", ".cache") };
+    let (env_var, fallback) = if cfg!(windows) {
+        ("LOCALAPPDATA", "AppData/Local")
+    } else if cfg!(target_os = "macos") {
+        ("XDG_CACHE_HOME", "Library/Caches")
+    } else {
+        ("XDG_CACHE_HOME", ".cache")
+    };
     base_dir(env_var, fallback).join("images")
 }
 
