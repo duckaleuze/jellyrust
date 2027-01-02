@@ -18,7 +18,7 @@ mpv renders video directly into the same window.
 | **Linux** | [Run the install script](#linux), or get the [AppImage](#other-ways-to-install-on-linux) |
 | **Alpine Linux** | [Run the install script](#linux) too, after `doas apk add curl libgcc mpv-libs` |
 | **Windows** 10 or newer | [Download the zip file](#windows) |
-| **Mac** with Apple silicon, macOS 12 or newer | [Download the zip file](#mac) |
+| **Mac** with Apple silicon, macOS 12 or newer | [Install with Homebrew, or download the zip file](#mac) |
 
 On Linux and Windows there are versions for normal PCs (Intel and AMD) and 64-bit ARM. The Mac and ARM
 versions are new and [need testing](#help-test-mac-and-arm).
@@ -61,17 +61,34 @@ Everything is included, mpv too. To update, download the new version and replace
 
 ### Mac
 
-Only for Macs with Apple silicon (M1 or newer).
+Only for Macs with Apple silicon (M1 or newer). Everything is included, mpv too.
+
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask duckaleuze/tap/jellyrust
+```
+
+Then open Jellyrust from your Applications folder. To update, run `brew upgrade --cask jellyrust`.
+
+> [!NOTE]
+> Jellyrust isn't notarized, which means that Apple hasn't checked it. So that it opens without a warning,
+> [the Homebrew version](https://github.com/duckaleuze/homebrew-tap/blob/main/Casks/jellyrust.rb) removes the
+> `com.apple.quarantine` mark that macOS puts on downloaded apps. If you'd rather approve the app yourself,
+> use the zip file.
+
+Without Homebrew:
 
 1. Get the `macos` zip file from the [latest release](https://github.com/duckaleuze/jellyrust/releases/latest),
    open it and move Jellyrust to your Applications folder.
 2. Open it. macOS will say that it can't verify Jellyrust, because the app isn't registered with Apple.
    Go to **System Settings > Privacy & Security**, scroll down and choose **Open Anyway**. You only have to
    do this once per version. Before macOS 15, right-click the app and choose **Open** instead.
-3. If macOS asks whether Jellyrust may find devices on your local network, choose **Allow**. Otherwise it
-   can't reach a server at home.
 
-Everything is included, mpv too. To update, replace the app with the new one.
+To update, replace the app with the new one.
+
+Either way, if macOS asks whether Jellyrust may find devices on your local network, choose **Allow**.
+Otherwise it can't reach a server at home.
 
 ### Other ways to install on Linux
 
