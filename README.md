@@ -7,7 +7,9 @@ A fast, native Jellyfin client for Linux and Windows, written in Rust with
 embedded browser: the interface is drawn with OpenGL, and mpv renders video
 directly into the same window.
 
-**[Install](#install)** · **[Features](#features)** · **[Shortcuts](#shortcuts)** · **[Something wrong?](#something-wrong)** · **[Benchmarks](#benchmarks)** · **[Privacy and security](#privacy-and-security)** · **[Build](#build)** · **[What's new](CHANGELOG.md)**
+![Home page with Continue watching, and rows of movie posters](assets/screenshots/home.webp)
+
+**[Install](#install)** · **[Screenshots](#screenshots)** · **[Features](#features)** · **[Shortcuts](#shortcuts)** · **[Something wrong?](#something-wrong)** · **[Benchmarks](#benchmarks)** · **[Privacy and security](#privacy-and-security)** · **[Build](#build)** · **[What's new](CHANGELOG.md)**
 
 ## Install
 
@@ -79,6 +81,17 @@ Both are in the [latest release](https://github.com/duckaleuze/jellyrust/release
   a file you downloaded, on any system: `gh attestation verify FILE --repo duckaleuze/jellyrust`
 
 </details>
+
+## Screenshots
+
+![Playing a film, with a preview picture above the seek bar](assets/screenshots/player.webp)
+
+| | |
+| --- | --- |
+| ![A show with its episodes](assets/screenshots/show.webp) | ![Skip intro button at the start of an episode](assets/screenshots/skip.webp) |
+| ![Playback settings: quality, speed, subtitle size and subtitle delay](assets/screenshots/settings.webp) | ![The home page in four themes: Tokyo Night, Rosé Pine Dawn, Gruvbox and Dracula](assets/screenshots/themes.webp) |
+
+They show [Blender's free films](#credits-and-license).
 
 ## Features
 
@@ -259,3 +272,9 @@ The Jellyfin logo in the benchmark charts belongs to the
 [Jellyfin project](https://github.com/jellyfin/jellyfin-ux) and is licensed under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Jellyrust isn't
 affiliated with Jellyfin.
+
+The screenshots show films by the [Blender Foundation](https://studio.blender.org/films/), cropped and
+resized: Big Buck Bunny, Sintel, Tears of Steel and Caminandes
+([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)), and Elephants Dream, Cosmos Laundromat, Spring,
+Coffee Run and Wing It! ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). They aren't included
+with Jellyrust.
